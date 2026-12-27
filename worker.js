@@ -1,5 +1,6 @@
 // Liest das Foto neben der Oberfläche, damit am Handy nichts ruckelt.
-importScripts(...['score.js','vision.js','scan.js'].map(f=>f+self.location.search));      // auf der Website hängt die Fassung an der Adresse
+const VERSION=(/^\?v=\w+$/.exec(self.location?.search||'')||[''])[0];                  // auf der Website hängt die Fassung an der Adresse
+importScripts(...['score.js','vision.js','scan.js'].map(f=>f+VERSION));
 // Aufwärmen: eine gezeichnete Landschaft lesen, damit der Browser den Rechenweg schon übersetzt hat, wenn das echte Foto kommt
 function sample(model){
   const W=900, H=760, S=58, d=new Uint8ClampedArray(W*H*4), rgb=i=>{ const [a,b,c]=model.gauss[i][0], l=255*Math.exp(c), s=b*l, q=l+s/3; return [q+a*l/2,q-a*l/2,l-2*s/3]; }, C=Array.from({length:10},(_,i)=>rgb(i)), RIM=[40,36,32], WOOD=[150,104,66]; let z=7;
