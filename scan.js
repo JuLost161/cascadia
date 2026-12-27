@@ -1,0 +1,434 @@
+// Fotoerkennung direkt auf dem Gerät, läuft auch im Worker (kein window, kein document).
+// Ablauf: Tierscheiben finden -> Startraster aus ihrer Lage -> an den Plättchenkanten ausrichten -> Brett entzerren
+//         -> Feld für Feld wachsen (Plättchen oder Tisch?) -> Landschaft und Tier lesen -> Zweifel kennzeichnen
+(root => {
+const {DIRS,ANIMALS,HABITATS,key} = Cascadia, {pos,cellAt,apply,invert,fit,lattice,axes} = Vision;
+// 1 Bär, 2 Hirsch, 3 Lachs, 4 Bussard, 5 Fuchs, 0 nichts
+function discClass(r,g,b){
+  const M=r>g?(r>b?r:b):g>b?g:b, m=r<g?(r<b?r:b):g<b?g:b, d=M-m, s=M?d/M:0, v=M/255;
+  if (v<.36) return s<.55?1:0; if (v<=.4||s<=.28) return 0;
+  const h=(M===r?((g-b)/d+6)%6:M===g?(b-r)/d+2:(r-g)/d+4)*60;
+  if (s>.5&&h>322&&h<355) return 3;
+  if (s>.55&&v>.45&&h>=8&&h<33) return 5;
+  if (s>.3&&s<.78&&v>.55&&h>193&&h<213) return 4;
+  if (s<.68&&v>.42&&h>=33&&h<52) return 2;
+  return 0;
+}
+// Zusammenhängende Flächen gleicher Klasse, die (Tierbild im Inneren aufgefüllt) eine Ellipse ergeben
+// Schnell: erst je Zeile gleichfarbige Strecken, dann die Strecken benachbarter Zeilen verbinden (Wurzel ist immer die oberste)
+let ROOM=null; const room=n=>ROOM&&ROOM[0].length>=n?ROOM:ROOM=Array.from({length:7},()=>new Int32Array(n));
+function blobs(img,cls,min=1/2500){
+  const {width:W,height:H}=img, n=W*H, out=[], [from,to,up,cnt,left,right,low]=room(n), row=new Int32Array(H+1); let k=0;
+  const top=i=>{ while (up[i]!==i) i=up[i]=up[up[i]]; return i; };
+  for (let y=0;y<H;y++){ const old=y?row[y-1]:0, a=row[y]=k, end=(y+1)*W;
+    for (let p=y*W;p<end;){ const c=cls[p], s=p; do p++; while (p<end&&cls[p]===c); if (c){ from[k]=s; to[k]=p-1; up[k]=k; k++; } }
+    for (let i=old,j=a;i<a&&j<k;){ if (to[i]+W<from[j]){ i++; continue; } if (to[j]<from[i]+W){ j++; continue; } if (cls[from[i]]===cls[from[j]]){ const u=top(i), v=top(j); if (u<v) up[v]=u; else up[u]=v; } if (to[i]+W<to[j]) i++; else j++; } }
+  row[H]=k; for (let y=0,i=0;y<H;y++) for (;i<row[y+1];i++){ const r=up[i]=up[up[i]], a=from[i]-y*W, b=to[i]-y*W; if (r===i){ cnt[i]=b-a+1; left[i]=a; right[i]=b; } else { cnt[r]+=b-a+1; if (a<left[r]) left[r]=a; if (b>right[r]) right[r]=b; } low[r]=y; }
+  const lo=new Int32Array(H), hi=new Int32Array(H), lx=new Int32Array(W), hx=new Int32Array(W);
+  for (let y0=0,i=0;y0<H;y0++) for (;i<row[y0+1];i++){ if (up[i]!==i) continue; const b=cnt[i], x0=left[i], x1=right[i], y1=low[i], w=x1-x0+1, h=y1-y0+1;
+    if (b<n*min||w>W/3||h>H/3||w<8||h<8||x0===0||y0===0||x1===W-1||y1===H-1) continue;
+    for (let y=y0;y<=y1;y++){ lo[y]=W; hi[y]=-1; } for (let x=x0;x<=x1;x++){ lx[x]=H; hx[x]=-1; }
+    for (let y=y0;y<=y1;y++) for (let j=row[y];j<row[y+1];j++){ if (up[j]!==i) continue; const a=from[j]-y*W, z=to[j]-y*W; if (a<lo[y]) lo[y]=a; if (z>hi[y]) hi[y]=z; for (let x=a;x<=z;x++){ if (y<lx[x]) lx[x]=y; if (y>hx[x]) hx[x]=y; } }
+    let m=0, sx=0, sy=0, xx=0, yy=0, xy=0;
+    for (let y=y0;y<=y1;y++) for (let x=lo[y];x<=hi[y];x++) if (y>=lx[x]&&y<=hx[x]){ m++; sx+=x; sy+=y; xx+=x*x; yy+=y*y; xy+=x*y; }
+    const mx=sx/m, my=sy/m, cx=xx/m-mx*mx+.08, cy=yy/m-my*my+.08, cc=xy/m-mx*my, det=cx*cy-cc*cc; if (det<=0) continue;  // Ellipse aus den Trägheitsmomenten, auch schräg liegend
+    const t=Math.sqrt((cx-cy)**2/4+cc*cc), L=2*Math.sqrt((cx+cy)/2+t), l=2*Math.sqrt(Math.max(.1,(cx+cy)/2-t)), dens=b/(Math.PI*L*l); if (!(dens>.42&&L/l<2.6)) continue; let both=0, any=0;
+    for (let y=y0;y<=y1;y++) for (let x=x0;x<=x1;x++){ const u=x-mx, v=y-my, e=(cy*u*u-2*cc*u*v+cx*v*v)/det<=4, f=x>=lo[y]&&x<=hi[y]&&y>=lx[x]&&y<=hx[x]; if (e&&f) both++; if (e||f) any++; }
+    if (both/any>.86) out.push({c:cls[from[i]],n:b,w,h,x:mx,y:my,z:2*Math.sqrt(L*l),long:L/l,iou:both/any,dens,cov:[cx,cc,cy]}); }
+  return out;
+}
+// Farbgruppen aus dem Foto selbst (k-Means auf einem groben Farbhistogramm, Farbton stärker gewichtet)
+const feat = (r,g,b) => { const l=(r+g+b)/3; return [l*.55,(r-g)*.9,(g*.5+r*.5-b)*.75]; };
+function histogram(img){ const d=img.data, q=new Uint16Array(img.width*img.height), much=new Int32Array(32768), bins=[];
+  for (let i=0,p=0;i<q.length;i++,p+=4){ const k=(d[p]>>3)<<10|(d[p+1]>>3)<<5|d[p+2]>>3; q[i]=k; if (!much[k]++) bins.push(k); }
+  return {q, bins:bins.map(k=>({k,n:much[k],f:feat((k>>10)*8+4,(k>>5&31)*8+4,(k&31)*8+4)}))}; }
+function clusters({q,bins},sizes){                        // die Startfarben sind für jede Gruppenzahl dieselben, nur unterschiedlich viele
+  const n=bins.length, K=Math.max(...sizes), [X,Y,Z]=[0,1,2].map(i=>Float64Array.from(bins,b=>b.f[i])), N=Float64Array.from(bins,b=>b.n), root=N.map(Math.sqrt), far=new Float64Array(n).fill(Infinity), first=[]; let at=0; for (let i=1;i<n;i++) if (N[i]>=N[at]) at=i;
+  while (first.length<K){ const x=X[at], y=Y[at], z=Z[at]; first.push([x,y,z]); let top=0; at=0; for (let i=0;i<n;i++){ const a=X[i]-x, b=Y[i]-y, c=Z[i]-z, d=a*a+b*b+c*c; if (d<far[i]) far[i]=d; const v=far[i]*root[i]; if (v>top){ top=v; at=i; } } }
+  return sizes.map(K=>{ const [A,B,C]=[0,1,2].map(i=>Float64Array.from({length:K},(_,k)=>first[k][i])), own=new Uint8Array(n), s=new Float64Array(K*4);
+    for (let r=0;r<9;r++){ let same=true; s.fill(0);
+      for (let i=0;i<n;i++){ const x=X[i], y=Y[i], z=Z[i], w=N[i]; let m=1e9, j=0; const o=own[i]-1, near=o<0?1e9:(x-A[o])*(x-A[o])+(y-B[o])*(y-B[o])+(z-C[o])*(z-C[o]); for (let k=0;k<K;k++){ const a=x-A[k], q=a*a; if (q>near) continue; const b=y-B[k], c=z-C[k], v=q+b*b+c*c; if (v<m){ m=v; j=k; } } if (own[i]!==j+1){ own[i]=j+1; same=false; } j*=4; s[j]+=x*w; s[j+1]+=y*w; s[j+2]+=z*w; s[j+3]+=w; }
+      if (same) break; for (let k=0;k<K;k++){ const t=s[k*4+3]; if (t){ A[k]=s[k*4]/t; B[k]=s[k*4+1]/t; C[k]=s[k*4+2]/t; } } }
+    const map=new Uint8Array(32768), out=new Uint8Array(q.length); bins.forEach((b,i)=>{ map[b.k]=own[i]; }); for (let i=0;i<out.length;i++) out[i]=map[q[i]]; return out; });
+}
+// leicht glätten (3x3), damit Bildrauschen keine Flächen zerreißt
+function smooth(img){
+  const {width:W,height:H,data:d}=img, o={width:W,height:H,data:new Uint8ClampedArray(W*H*4)}, t=new Uint16Array(W*H*3), q=o.data;
+  for (let y=0,k=0;y<H;y++) for (let x=0;x<W;x++,k+=3){ const a=(y*W+(x?x-1:0))*4, b=(y*W+x)*4, c=(y*W+(x<W-1?x+1:x))*4; t[k]=d[a]+d[b]+d[c]; t[k+1]=d[a+1]+d[b+1]+d[c+1]; t[k+2]=d[a+2]+d[b+2]+d[c+2]; }
+  for (let y=0;y<H;y++) for (let x=0;x<W;x++){ const a=((y?y-1:0)*W+x)*3, b=(y*W+x)*3, c=((y<H-1?y+1:y)*W+x)*3, k=(y*W+x)*4; for (let i=0;i<3;i++) q[k+i]=(t[a+i]+t[b+i]+t[c+i])/9; q[k+3]=255; }
+  return o;
+}
+function grain({width:W,height:H,data:d}){ const v=[]; for (let y=5;y<H-5;y+=11) for (let x=5;x<W-5;x+=11){ const k=(y*W+x)*4+1; v.push(Math.abs(4*d[k]-d[k-4]-d[k+4]-d[k-W*4]-d[k+W*4])/4); } return v.sort((a,b)=>a-b)[v.length>>1]; }
+function discs(photo){
+  const img=grain(photo)>6?smooth(photo):photo, all=[], fixed=new Uint8Array(img.width*img.height), d=img.data;
+  for (let i=0,p=0;i<fixed.length;i++,p+=4) fixed[i]=discClass(d[p],d[p+1],d[p+2]);
+  for (const c of [fixed,...clusters(histogram(img),[8,12,17,24])]) all.push(...blobs(img,c));
+  all.sort((a,b)=>b.iou*Math.sqrt(b.dens)-a.iou*Math.sqrt(a.dens)); const out=[];
+  for (const b of all) if (!out.some(o=>Math.hypot((o.x-b.x)/o.w,(o.y-b.y)/o.h)<.3)) out.push(b);
+  return out;
+}
+// Holzscheiben sind alle gleich groß; aufgedruckte Tiere sind deutlich kleiner. Größe darf perspektivisch wachsen.
+function sameSize(list){
+  const n=list.length, Z=Float64Array.from(list,b=>b.z), Y=Float64Array.from(list,b=>b.y), root=Z.map(Math.sqrt); let top=null;
+  for (let i=0;i<n;i++) for (let j=0;j<n;j++){ const dy=Y[j]-Y[i]; let m=0, score=0; if (i!==j){ if (Math.abs(dy)<40) continue; m=(Z[j]-Z[i])/dy; if (m<-.01||m>.14) continue; }
+    for (let k=0;k<n;k++){ const at=Z[i]+m*(Y[k]-Y[i]); if (at>8&&Math.abs(Z[k]/at-1)<.17) score+=root[k]; }
+    if (!top||score>top.score) top={score,i,m}; }
+  if (!top) return null; const at=y=>Z[top.i]+top.m*(y-Y[top.i]); return {score:top.score,at,inl:list.filter(o=>at(o.y)>8&&Math.abs(o.z/at(o.y)-1)<.17)};
+}
+// Raster verschieben, bis die Feldkanten auf den dunklen Fugen und Außenkanten liegen
+function edges(img){
+  const {width:W,height:H,data:d}=img, n=W*H, g=new Float32Array(n);
+  const blur=(src,r)=>{ const t=new Float32Array(n), o=new Float32Array(n), k=2*r+1, s=new Float64Array(W);
+    for (let y=0;y<H;y++){ const q=y*W; let s=0; for (let x=-r;x<=r;x++) s+=src[q+Math.min(W-1,Math.max(0,x))]; for (let x=0;x<W;x++){ t[q+x]=s/k; s+=src[q+(x+r+1<W?x+r+1:W-1)]-src[q+(x>r?x-r:0)]; } }
+    for (let y=-r;y<=r;y++){ const q=Math.min(H-1,Math.max(0,y))*W; for (let x=0;x<W;x++) s[x]+=t[q+x]; }
+    for (let y=0;y<H;y++){ const q=y*W, a=Math.min(H-1,y+r+1)*W, b=Math.max(0,y-r)*W; for (let x=0;x<W;x++){ o[q+x]=s[x]/k; s[x]+=t[a+x]-t[b+x]; } } return o; };
+  const bright=Float32Array.from({length:766},(_,i)=>Math.sqrt(i/765)); for (let i=0,p=0;i<n;i++,p+=4) g[i]=bright[d[p]+d[p+1]+d[p+2]];
+  const a=blur(g,1), b=blur(g,Math.max(4,Math.round(W/160))), e=new Float32Array(n);
+  for (let i=0;i<n;i++) e[i]=Math.min(.12,Math.max(0,b[i]-a[i]));
+  return {fine:blur(e,1), coarse:blur(e,Math.max(3,Math.round(W/220))), W, H};
+}
+function refine(map,H,cells){
+  const cs=cells.map(c=>pos(...c)), seg=new Map();
+  for (const [x,y] of cs) for (let e=0;e<6;e++){ const p=[-30,30].map(a=>{ const t=(60*e+a)*Math.PI/180; return [x+Math.cos(t),y+Math.sin(t)]; }); const k=[(p[0][0]+p[1][0]).toFixed(1),(p[0][1]+p[1][1]).toFixed(1)].join(); seg.set(k,[...p,(seg.get(k)?.[2]||0)+1]); }
+  const pts=[]; for (const [a,b,n] of seg.values()) for (let i=0;i<=8;i++){ const t=.04+.92*i/8; pts.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,n]); }
+  const xs=cs.map(c=>c[0]), ys=cs.map(c=>c[1]), x0=Math.min(...xs)-1,x1=Math.max(...xs)+1,y0=Math.min(...ys)-1,y1=Math.max(...ys)+1, K=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+  const n=pts.length, X=Float64Array.from(pts,p=>p[0]), Y=Float64Array.from(pts,p=>p[1]), {W:mw,H:mh}=map;
+  const start=K.map(k=>apply(H,k)), unit=Vision.axes(H,[(x0+x1)/2,(y0+y1)/2]).len.reduce((a,b)=>a+b)/3;
+  const val=(P,m)=>{ const G=fit(K.map((k,i)=>[k,P[i]])); if (!G) return [-1]; let s=0; const [a,b,c,d,e,f,g,h]=G; for (let k=0;k<n;k++){ const x=X[k], y=Y[k], w=g*x+h*y+1, i=Math.round((a*x+b*y+c)/w), j=Math.round((d*x+e*y+f)/w); if (i>=0&&j>=0&&i<mw&&j<mh) s+=m[j*mw+i]; }
+    return [s/n-P.reduce((t,p,i)=>t+((p[0]-start[i][0])**2+(p[1]-start[i][1])**2),0)/unit**2*.0025,G]; };
+  let P=start.map(p=>p.slice()), best=val(P,map.coarse);
+  const sweep=(steps,m)=>{ best=val(P,m); for (const f of steps) for (let r=0;r<3;r++){ let any=false;
+    const moves=[]; for (const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const s=f*unit; moves.push([0,1,2,3].map(()=>[dx*s,dy*s])); for (const g of [[0,1],[1,2],[2,3],[3,0],[0],[1],[2],[3]]) moves.push([0,1,2,3].map(i=>g.includes(i)?[dx*s,dy*s]:[0,0])); }
+    for (const mv of moves){ const Q=P.map((p,i)=>[p[0]+mv[i][0],p[1]+mv[i][1]]), v=val(Q,m); if (v[0]>best[0]){ best=v; P=Q; any=true; } } if (!any) break; } };
+  sweep([.16,.1,.06,.03],map.coarse); sweep([.04,.02,.01],map.fine);
+  return {H:best[1]||H, score:best[0]};
+}
+// ---- Entzerrtes Brett: ab hier wird nur noch in Feldkoordinaten gerechnet (S Punkte je Sechseck-Radius)
+const S=44, median=v=>{ const s=v.slice().sort((a,b)=>a-b); return s[s.length>>1]; }, sum=v=>v.reduce((a,b)=>a+b,0), mean=v=>v.length?sum(v)/v.length:0;
+function shrink(im,f){                                    // verkleinern mit Mittelwert über Kästchen
+  const W=Math.max(2,Math.round(im.width*f)), H=Math.max(2,Math.round(im.height*f)), o={width:W,height:H,data:new Uint8ClampedArray(W*H*4)}, w=im.width, d=im.data, kx=w/W, ky=im.height/H;
+  const most=Math.ceil(kx)+1, from=new Int32Array(W), many=new Int32Array(W), part=new Float64Array(W*most), q=o.data;   // Anteile je Spalte nur einmal ausrechnen
+  for (let x=0;x<W;x++){ const x0=x*kx, x1=Math.min(w,x0+kx); from[x]=x0|0; for (let u=x0|0;u<x1;u++) part[x*most+many[x]++]=Math.min(u+1,x1)-Math.max(u,x0); }
+  for (let y=0,k=0;y<H;y++){ const y0=y*ky, y1=Math.min(im.height,y0+ky), v0=y0|0; for (let x=0;x<W;x++,k+=4){ const c=many[x], e=x*most; let r=0,g=0,b=0,n=0;
+    for (let v=v0,p0=(v0*w+from[x])*4;v<y1;v++,p0+=w*4){ const t=(v+1<y1?v+1:y1)-(v>y0?v:y0); for (let i=0,p=p0;i<c;i++,p+=4){ const a=part[e+i]*t; r+=d[p]*a; g+=d[p+1]*a; b+=d[p+2]*a; n+=a; } }
+    q[k]=r/n; q[k+1]=g/n; q[k+2]=b/n; q[k+3]=255; } }
+  return {img:o,fx:W/w,fy:H/im.height};
+}
+const unitAt=(H,c)=>sum(axes(H,c).len)/3/Math.sqrt(3);
+function flatten(img,H,cells,rim=1.9,S=44){
+  const p=cells.map(c=>pos(...c)), x0=Math.min(...p.map(v=>v[0]))-rim, y0=Math.min(...p.map(v=>v[1]))-rim, w=Math.ceil((Math.max(...p.map(v=>v[0]))+rim-x0)*S), h=Math.ceil((Math.max(...p.map(v=>v[1]))+rim-y0)*S);
+  const unit=median(p.map(c=>unitAt(H,c))); let im=img, G=H; if (unit>S*1.35){ const s=shrink(img,S*1.15/unit); im=s.img; G=H.map((v,i)=>i<3?v*s.fx:i<6?v*s.fy:v); }
+  const d=new Uint8ClampedArray(w*h*3), on=new Uint8Array(w*h), W=im.width, Hh=im.height, src=im.data, [a,b,c,e,f,g,i,j]=G;
+  for (let y=0,k=0;y<h;y++) for (let x=0;x<w;x++,k++){ const X=x0+(x+.5)/S, Y=y0+(y+.5)/S, z=i*X+j*Y+1; if (z<.05) continue; const u=(a*X+b*Y+c)/z-.5, v=(e*X+f*Y+g)/z-.5; if (!(u>=0&&v>=0&&u<W-1&&v<Hh-1)) continue;
+    const m=u|0, n=v|0, s=u-m, t=v-n, q=(n*W+m)*4, r=q+W*4, S1=1-s, T1=1-t; on[k]=1; d[k*3]=(src[q]*S1+src[q+4]*s)*T1+(src[r]*S1+src[r+4]*s)*t; d[k*3+1]=(src[q+1]*S1+src[q+5]*s)*T1+(src[r+1]*S1+src[r+5]*s)*t; d[k*3+2]=(src[q+2]*S1+src[q+6]*s)*T1+(src[r+2]*S1+src[r+6]*s)*t; }
+  return {d,on,w,h,x0,y0,unit,S,at:(x,y)=>[Math.floor((x-x0)*S),Math.floor((y-y0)*S)]};
+}
+// ---- Farbe: Verstärkung je Kanal (Licht und Weißabgleich des Fotos), dann Rot-Grün, Gelb-Blau, Helligkeit
+const CLASSES=[...HABITATS,...ANIMALS];
+const gain=(o,x=0,y=0)=>{ const e=o[2]+(o[3]||0)*x+(o[4]||0)*y; return [Math.exp(e+o[0]),Math.exp(e),Math.exp(e+o[1])]; };
+const color=(p,g)=>{ const r=p[0]*g[0]+3, q=p[1]*g[1]+3, b=p[2]*g[2]+3, l=(r+q+b)/3; return [(r-q)/l,((r+q)/2-b)/l,Math.log(l/255)]; };
+const like=(f,m)=>{ let s=0; for (let i=0;i<3;i++){ const d=(f[i]-m[0][i])/m[1][i]; s-=Math.min(9,.5*d*d)+Math.log(m[1][i]); } return s; };
+// ---- Holzscheiben: ein Ring aus einer einzigen Farbe, außen herum etwas anderes. Aufgedruckte Tiere sind nur halb so groß.
+const circle=l=>l.flatMap(([r,n],k)=>Array.from({length:n},(_,i)=>{ const a=(i+k/2)/n*2*Math.PI; return [Math.round(r*S*Math.cos(a)),Math.round(r*S*Math.sin(a))]; }));
+const INNER=circle([[.38,12],[.43,14],[.48,16]]), OUTER=circle([[.62,14],[.70,16]]);
+const PEEK=[0,3,6,9,12,16,20,24,28,32,36,40];
+const SIXTEEN=new Uint8Array(16), byte=(d,a,n,c)=>{         // mittlerer von n Bytes d[a[i]+c] ohne Sortieren: erst die obere, dann die untere Hälfte der Ziffern abzählen
+  let left=n>>1, h=0, l=0; SIXTEEN.fill(0); for (let i=0;i<n;i++) SIXTEEN[d[a[i]+c]>>4]++; while (left>=SIXTEEN[h]) left-=SIXTEEN[h++];
+  SIXTEEN.fill(0); for (let i=0;i<n;i++){ const v=d[a[i]+c]; if (v>>4===h) SIXTEEN[v&15]++; } while (left>=SIXTEEN[l]) left-=SIXTEEN[l++]; return h<<4|l; };
+const flat2=(l,k)=>Int32Array.from(l,p=>p[k]), IU=flat2(INNER,0), IV=flat2(INNER,1), OU=flat2(OUTER,0), OV=flat2(OUTER,1), PU=flat2(PEEK.map(n=>INNER[n]),0), PV=flat2(PEEK.map(n=>INNER[n]),1), RING=new Int32Array(INNER.length), GAP=new Float32Array(INNER.length);
+function hopeful({d,on,w,h},i,j){                        // billige Vorauswahl: stimmen genug Punkte des Rings überein?
+  let m=0; for (let n=0;n<PU.length;n++){ const x=i+PU[n], y=j+PV[n]; if (x<0||y<0||x>=w||y>=h) continue; const k=y*w+x; if (on[k]) RING[m++]=k*3; } if (m<8) return false;
+  for (let r=0;r<8;r=r?r+2:3){ const k=RING[r], R=d[k], G=d[k+1], B=d[k+2], t=((R+G+B)/3+45)*.33; let n=0; for (let a=0;a<m;a++){ const q=RING[a], x=d[q]-R, y=d[q+1]-G, z=d[q+2]-B; if (x*x+y*y+z*z<t*t) n++; } if (n>=m*.58) return true; }
+  return false;
+}
+function probe(B,i,j,quick){                              // i,j: Bildpunkt im entzerrten Brett
+  if (quick&&!hopeful(B,i,j)) return null; const {d,on,w,h}=B; if (i<0||j<0||i>=w||j>=h) return null; let c=0;
+  for (let a=0;a<IU.length;a++){ const x=i+IU[a], y=j+IV[a]; if (x<0||y<0||x>=w||y>=h) continue; const k=y*w+x; if (on[k]) RING[c++]=k*3; }
+  if (c<26) return null; const r=byte(d,RING,c,0), g=byte(d,RING,c,1), b=byte(d,RING,c,2), l=((r+g+b)/3+45)/1.15; let same=0;
+  for (let a=0;a<c;a++){ const k=RING[a], x=d[k]-r, y=d[k+1]-g, z=d[k+2]-b; GAP[a]=Math.sqrt(x*x+y*y+z*z)/l; if (GAP[a]<.3) same++; }
+  const part=same/c; if (quick&&part<.52) return null; for (let a=1;a<c;a++){ const v=GAP[a]; let q=a-1; while (q>=0&&GAP[q]>v){ GAP[q+1]=GAP[q]; q--; } GAP[q+1]=v; } const dev=GAP[c>>1]; let n=0, o=0;
+  for (let a=0;a<OU.length;a++){ const u=i+OU[a], v=j+OV[a]; if (u<0||v<0||u>=w||v>=h) continue; const k=v*w+u; if (!on[k]) continue; n++; const x=d[k*3]-r, y=d[k*3+1]-g, z=d[k*3+2]-b; if (Math.sqrt(x*x+y*y+z*z)/l>.3) o++; }
+  const out=n>8?o/n:.7; return {m:[r,g,b],same:part,dev,out,v:part+.35*out-.6*dev,i,j,x:B.x0+(i+.5)/S,y:B.y0+(j+.5)/S};
+}
+// Eine echte Scheibe hat ringsum eine Kante, und ihre Farbe geht hinter dem Tierbild weiter
+const HEART=circle([[.06,4],[.13,8],[.2,12],[.27,16]]), SPOKES=Array.from({length:16},(_,i)=>[.42,.47,.6,.66].map(r=>{ const a=i/8*Math.PI; return [Math.round(r*S*Math.cos(a)),Math.round(r*S*Math.sin(a))]; }));
+function detail(B,p){
+  const {d,on,w,h}=B, at=([u,v])=>{ const x=p.i+u, y=p.j+v, k=y*w+x; return x<0||y<0||x>=w||y>=h||!on[k]?-1:k*3; }, l=(p.m[0]+p.m[1]+p.m[2])/3+45, far=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])/l, px=k=>[d[k],d[k+1],d[k+2]];
+  const heart=HEART.map(at).filter(k=>k>=0), fill=heart.length?heart.filter(k=>far(px(k),p.m)<.26).length/heart.length:0;
+  const step=SPOKES.map(q=>q.map(at)).filter(q=>q.every(k=>k>=0)).map(([a,b,c,e])=>{ const m=(p,q)=>[0,1,2].map(i=>(d[p+i]+d[q+i])/2); return far(m(a,b),m(c,e)); }).sort((a,b)=>a-b), n=step.length;
+  return Object.assign(p,{fill,rim:n>5?[step[n>>3],step[n>>1]]:[.2,.35]});
+}
+// Unabhängig davon: sieht die Mitte des Feldes anders aus als weiter außen in derselben Richtung? Ohne Scheibe nicht.
+const RAYS=Array.from({length:24},(_,i)=>[.35,.42,.68,.73].map(r=>{ const a=i/12*Math.PI; return [Math.round(r*S*Math.cos(a)),Math.round(r*S*Math.sin(a))]; }));
+function core(B,c){
+  const {d,on,w,h}=B, [i,j]=B.at(...pos(...c)), at=([u,v])=>{ const x=i+u, y=j+v, k=y*w+x; return x<0||y<0||x>=w||y>=h||!on[k]?-1:k*3; };
+  const f=RAYS.map(q=>q.map(at)).filter(q=>q.every(k=>k>=0)).map(([a,b,p,q])=>{ let s=0, l=0; for (let i=0;i<3;i++){ const u=d[a+i]+d[b+i], v=d[p+i]+d[q+i]; s+=(u-v)**2; l+=Math.min(u,v); } return Math.sqrt(s)/(l/3+90); }).sort((a,b)=>a-b);
+  return f.length>9?[f[f.length>>1],f[f.length>>2],f.filter(v=>v>.25).length/f.length].map(v=>Math.min(1.5,v)):[.3,.2,.5];
+}
+const nudge=(B,p,n=3)=>{ let top=p; for (let t=0;t<n;t++){ let any=false; for (const [u,v] of [[2,0],[-2,0],[0,2],[0,-2]]){ const q=probe(B,top.i+u,top.j+v); if (q&&q.v>top.v){ top=q; any=true; } } if (!any) break; } return detail(B,top); };
+// alle Stellen des Bretts, die eine Scheibe sein könnten (örtlich beste, ohne Überlappung)
+const cellNo=(x,y)=>{ const [q,r]=cellAt(x,y); return (q+512)*1024+r+512; };
+function rounds(B,cells,T=5){
+  const some=cells&&new Set(cells.map(c=>(c[0]+512)*1024+c[1]+512)), list=[];
+  for (let j=T;j<B.h;j+=T) for (let i=T;i<B.w;i+=T){ if (some&&!some.has(cellNo(B.x0+i/S,B.y0+j/S))) continue; const p=probe(B,i,j,true); if (p&&p.v>.72) list.push(p); }
+  list.sort((a,b)=>b.v-a.v); const out=[]; for (const p of list) if (!out.some(o=>(o.x-p.x)**2+(o.y-p.y)**2<.384)) out.push(nudge(B,p)); return out;
+}
+// Felder ohne deutliche Scheibe noch einmal engmaschig absuchen
+function seek(B,cells,R){
+  for (const c of cells){ const [x,y]=pos(...c); if (R.some(r=>r.v>1.05&&Math.hypot(r.x-x,r.y-y)<.6)) continue; let top=null;
+    for (let b=-.48;b<=.49;b+=.08) for (let a=-.48;a<=.49;a+=.08){ if (Math.hypot(a,b)>.52) continue; const p=probe(B,...B.at(x+a,y+b)); if (p&&(!top||p.v>top.v)) top=p; }
+    if (!top||top.v<.72) continue; top=nudge(B,top); const near=R.filter(r=>Math.hypot(r.x-top.x,r.y-top.y)<.3); if (near.some(r=>r.v>=top.v-.03)) continue; R=R.filter(r=>!near.includes(r)); R.push(top); }
+  return R;
+}
+const again=(B,R,f)=>R.map(r=>{ const [i,j]=B.at(...f(r.x,r.y)), p=probe(B,i,j); return p&&nudge(B,p); }).filter(Boolean);   // dieselben Stellen nach kleinem Rücken des Rasters
+// ---- Kleine Netze (model.js, gelernt in test/train.js): eine verdeckte Schicht, Ausgabe log-Wahrscheinlichkeiten
+const TYPED=new WeakMap(), typed=net=>{ let t=TYPED.get(net); if (!t) TYPED.set(net,t={a:Float64Array.from(net.a),b:Float64Array.from(net.b),u:new Float64Array(net.n),y:new Float64Array(net.h)}); return t; };
+function run(net,x){ const {n,h,c,mu,sd}=net, {a,b,u,y}=typed(net), o=[]; for (let i=0;i<n;i++) u[i]=x[i]-mu[i];
+  for (let j=0,q=0;j<h;j++,q+=n+1){ let s=a[q+n]; for (let i=0;i<n;i++) s+=a[q+i]*u[i]/sd[i]; y[j]=Math.tanh(s); }
+  let top=-1e9; for (let k=0,q=0;k<c;k++,q+=h+1){ let s=b[q+h]; for (let j=0;j<h;j++) s+=b[q+j]*y[j]; o.push(s); if (s>top) top=s; } let z=0; for (let k=0;k<c;k++) z+=Math.exp(o[k]-top); z=top+Math.log(z); for (let k=0;k<c;k++) o[k]-=z; return o; }
+// ---- Plättchen: je Seite 40 Messpunkte am Rand, dort liegt weder Scheibe noch Aufdruck
+const ROWS=5, COLS=8, EDGE=[]; for (let e=0;e<6;e++){ const l=[]; for (let i=0;i<ROWS;i++) for (let j=0;j<COLS;j++){ const h=.60+.34*i/(ROWS-1), x=h*.866, y=(-.86+1.72*j/(COLS-1))*h*.5, a=e*Math.PI/3; l.push([Math.round((x*Math.cos(a)-y*Math.sin(a))*S),Math.round((x*Math.sin(a)+y*Math.cos(a))*S)]); } EDGE.push(l); }
+const SETUPS=[]; HABITATS.forEach((_,i)=>{ SETUPS.push([i,i,0]); HABITATS.forEach((_,j)=>{ if (j>i) for (let r=0;r<6;r++) SETUPS.push([i,j,r]); }); });
+const SIDES=SETUPS.map(([i,j,r])=>[0,1,2,3,4,5].map(e=>(e-r+6)%6<3?i:j)), QUANT=[.1,.3,.5,.7,.9];
+const N1=ROWS*COLS, GRID=EDGE.flat(), GU=flat2(GRID,0), GV=flat2(GRID,1), PICK=new Int32Array(N1);
+function sides(B,c,cover=[]){                             // Farbpunkte je Seite, ohne Scheiben (cover: Mitte und Radius in Feldkoordinaten)
+  const [x,y]=pos(...c), [ci,cj]=B.at(x,y), p=new Uint8Array(N1*18), ok=new Uint8Array(N1*6), near=cover.filter(d=>Math.hypot(d[0]-x,d[1]-y)<1.7).map(d=>[(d[0]-B.x0)*S,(d[1]-B.y0)*S,(d[2]*S)**2]);
+  for (let n=0;n<GU.length;n++){ const i=ci+GU[n], j=cj+GV[n], k=j*B.w+i; if (i<0||j<0||i>=B.w||j>=B.h||!B.on[k]) continue; let free=true; for (const d of near){ const x=d[0]-i, y=d[1]-j; if (x*x+y*y<d[2]){ free=false; break; } } if (!free) continue; ok[n]=1; p[n*3]=B.d[k*3]; p[n*3+1]=B.d[k*3+1]; p[n*3+2]=B.d[k*3+2]; }
+  return {p,ok};
+}
+function middle({p,ok},e){ let m=0; for (let n=e*N1;n<(e+1)*N1;n++) if (ok[n]) PICK[m++]=n*3; return m>9?[0,1,2].map(c=>byte(p,PICK,m,c)):null; }
+const MIDS=s=>[0,1,2,3,4,5].map(e=>middle(s,e));
+const F3=[0,1,2].map(()=>new Float64Array(N1)), LINE=new Float64Array(N1);
+function sideFeat({p,ok},e,g){                            // Verteilung der drei Farbmerkmale und wie unruhig der Aufdruck ist
+  let m=0; const at=e*N1, o=[]; for (let n=0;n<N1;n++){ const k=at+n; if (!ok[k]) continue; m++; const r=p[k*3]*g[0]+3, q=p[k*3+1]*g[1]+3, b=p[k*3+2]*g[2]+3, l=(r+q+b)/3; F3[0][n]=(r-q)/l; F3[1][n]=((r+q)/2-b)/l; F3[2][n]=Math.log(l/255); }
+  if (m<10) return null; for (const f of F3){ let c=0; for (let n=0;n<N1;n++){ if (!ok[at+n]) continue; const v=f[n]; let i=c++-1; while (i>=0&&LINE[i]>v){ LINE[i+1]=LINE[i]; i--; } LINE[i+1]=v; } for (const q of QUANT) o.push(LINE[Math.min(m-1,Math.floor(q*m))]); }
+  let a=0,b=0,u=0,n=0,z=0; const [,Y,L]=F3; for (let i=0;i<ROWS;i++) for (let j=0;j<COLS;j++){ const k=i*COLS+j; if (!ok[at+k]) continue; if (j<COLS-1&&ok[at+k+1]){ a+=Math.abs(L[k]-L[k+1]); u+=Math.abs(Y[k]-Y[k+1]); n++; } if (i<ROWS-1&&ok[at+k+COLS]){ b+=Math.abs(L[k]-L[k+COLS]); z++; } }
+  o.push(a/(n||1),b/(z||1),u/(n||1)); return o;
+}
+// ---- Licht: gemeinsame Verstärkung (und ihr Verlauf über das Brett), bei der Seiten und Scheiben am besten zum Modell passen
+function light(tiles,discs,G){                            // tiles: [{m:[6 Farben|null],x,y}], discs: [{m,x,y}]; x,y im Brett auf -1..1
+  const mu=Float64Array.from(G.flatMap(m=>m[0])), sd=Float64Array.from(G.flatMap(m=>m[1])), ln=sd.map(Math.log), L=new Float64Array(30), f=new Float64Array(3);
+  const see=(p,g)=>{ const r=p[0]*g[0]+3, q=p[1]*g[1]+3, b=p[2]*g[2]+3, l=(r+q+b)/3; f[0]=(r-q)/l; f[1]=((r+q)/2-b)/l; f[2]=Math.log(l/255); }, fits=c=>{ let s=0; for (let i=0,k=c*3;i<3;i++,k++){ const d=(f[i]-mu[k])/sd[k]; s-=Math.min(9,.5*d*d)+ln[k]; } return s; };   // color und like ohne Zwischenlisten
+  const score=o=>{ let s=0; for (const t of tiles){ const g=gain(o,t.x,t.y); for (let e=0;e<6;e++) if (t.m[e]){ see(t.m[e],g); for (let c=0;c<5;c++) L[e*5+c]=fits(c); } let top=-1e9; for (const S of SIDES){ let v=S[0]===S[1]&&S[1]===S[2]&&S[2]===S[3]?.6:0; for (let e=0;e<6;e++) if (t.m[e]) v+=L[e*5+S[e]]; if (v>top) top=v; } s+=top/6; }
+    for (const d of discs){ see(d.m,gain(o,d.x,d.y)); let top=-6; for (let c=5;c<10;c++) top=Math.max(top,fits(c)); s+=top*.6; }
+    return s/(tiles.length+.6*discs.length)-.08*((o[0]/.12)**2+(o[1]/.25)**2+(o[2]/.5)**2+((o[3]||0)/.25)**2+((o[4]||0)/.25)**2); };
+  let best=[-1e9]; for (const a of [-.15,0,.15]) for (const b of [-.4,-.2,0,.2,.4]) for (const e of [-.5,-.2,.1,.4,.8]){ const v=score([a,b,e]); if (v>best[0]) best=[v,[a,b,e,0,0]]; }
+  for (const f of [.5,.25,.1]) for (let t=0;t<4;t++){ let any=false; for (let i=0;i<5;i++) for (const d of [-1,1]){ const o=best[1].slice(); o[i]+=d*f*[.15,.2,.3,.25,.25][i]; const v=score(o); if (v>best[0]){ best=[v,o]; any=true; } } if (!any) break; }
+  return best[1];
+}
+// ---- Raster an den Plättchenkanten ausrichten: je Kantenrichtung eine Karte, wie deutlich dort eine Fuge oder ein Farbwechsel liegt
+const TURN=[[1,0],[.5,Math.sqrt(3)/2],[-.5,Math.sqrt(3)/2]];   // Normalen der drei Kantenrichtungen
+function evidence(img,H,cells,s=22,rim=1.9){
+  const B=flatten(img,H,cells,rim,s), {w,h,d,on}=B, n=w*h, pad=Math.ceil(.36*s), wide=Math.ceil(.22*s)+pad;
+  const maps=TURN.map(([nx,ny])=>{ const m=new Float32Array(n*3), ok=new Uint8Array(n), e=new Float32Array(n), off=Int32Array.from([-.33,-.22,-.11,0,.11,.22,.33],t=>Math.round(t*s*nx)*w+Math.round(-t*s*ny)), L=off.length;
+    for (let y=pad;y<h-pad;y++) for (let x=pad,i=y*w+pad;x<w-pad;x++,i++){ if (!on[i]&&!on[i+off[0]]&&!on[i+off[L-1]]) continue; let r=0,g=0,b=0,c=0; for (let o=0;o<L;o++){ const k=i+off[o]; if (!on[k]) continue; const q=k*3; r+=d[q]; g+=d[q+1]; b+=d[q+2]; c++; } if (c<5) continue; ok[i]=1; m[i*3]=r/c; m[i*3+1]=g/c; m[i*3+2]=b/c; }
+    const [o1,o2]=[.12,.2].map(v=>Math.round(v*s*ny)*w+Math.round(v*s*nx));
+    for (let y=wide;y<h-wide;y++) for (let x=wide,i=y*w+wide;x<w-wide;x++,i++){ if (!ok[i]) continue; let step=0, dark=1e9;
+      for (let q=0;q<2;q++){ const o=q?o2:o1, a=(i-o)*3, z=(i+o)*3; if (!ok[i-o]||!ok[i+o]) continue; const la=m[a]+m[a+1]+m[a+2], lz=m[z]+m[z+1]+m[z+2], u=m[a]-m[z], v=m[a+1]-m[z+1], t=m[a+2]-m[z+2]; step+=Math.sqrt(u*u+v*v+t*t)/(Math.min(la,lz)/3+45)/2; dark=Math.min(dark,la,lz); }
+      const c=m[i*3]+m[i*3+1]+m[i*3+2]; e[i]=Math.min(.8,step)+(dark<1e9&&dark>c?Math.min(.8,2.5*Math.log((dark+40)/(c+40))):0); }
+    return e; });
+  return {...B,maps,s};
+}
+// alle Kanten der Felder, jede einmal: Mitte, Richtung, Zahl der angrenzenden Felder
+function rimsOf(cells){ const m=new Map(); for (const c of cells){ const [x,y]=pos(...c); for (let e=0;e<6;e++){ const a=e*Math.PI/3, u=x+.866*Math.cos(a), v=y+.866*Math.sin(a), k=u.toFixed(1)+','+v.toFixed(1); if (!m.has(k)) m.set(k,[u,v,e%3]); } }
+  return [...m.values()].flatMap(([u,v,k])=>[-.22,.22].map(t=>[u-t*TURN[k][1],v+t*TURN[k][0],k])); }
+function align(img,H0,cells,wide=true){
+  const pts=rimsOf(cells), cs=cells.map(c=>pos(...c)), xs=cs.map(c=>c[0]), ys=cs.map(c=>c[1]), x0=Math.min(...xs)-1, x1=Math.max(...xs)+1, y0=Math.min(...ys)-1, y1=Math.max(...ys)+1, K=[[x0,y0],[x1,y0],[x1,y1],[x0,y1]], mx=(x0+x1)/2, my=(y0+y1)/2;
+  const E=evidence(img,H0,cells,wide?18:22,wide?1.9:1.3), n=pts.length, X=Float64Array.from(pts,p=>p[0]), Y=Float64Array.from(pts,p=>p[1]), Z=pts.map(p=>E.maps[p[2]]), {x0:ex,y0:ey,s:es,w:ew,h:eh}=E;
+  const total=([a,b,c,d,e,f,g,h])=>{ let s=0; for (let k=0;k<n;k++){ const x=X[k], y=Y[k], w=g*x+h*y+1, i=Math.floor(((a*x+b*y+c)/w-ex)*es), j=Math.floor(((d*x+e*y+f)/w-ey)*es); if (i>=0&&j>=0&&i<ew&&j<eh) s+=Z[k][j*ew+i]; } return s/n; };
+  // erst grob über eine ganze Feldbreite (die Scheiben liegen oft schief oder wirken von der Seite verschoben), dann die besten Stellen fein
+  const from=[[0,0,1,0]]; if (wide){ const list=[]; for (const z of [.88,.94,1,1.06,1.12]) for (const t of [-8,-4,0,4,8]){ const c=Math.cos(t*Math.PI/180)*z, s=Math.sin(t*Math.PI/180)*z, U=X.map((u,i)=>mx+(u-mx)*c-(Y[i]-my)*s), V=X.map((u,i)=>my+(u-mx)*s+(Y[i]-my)*c);
+      for (let dy=-.96;dy<=.97;dy+=.12) for (let dx=-.84;dx<=.85;dx+=.12){ if (Math.hypot(dx,dy)>1.02) continue; let v=0; for (let k=0;k<n;k++){ const i=Math.floor((U[k]+dx-ex)*es), j=Math.floor((V[k]+dy-ey)*es); if (i>=0&&j>=0&&i<ew&&j<eh) v+=Z[k][j*ew+i]; } list.push([v/n-.05*Math.hypot(dx,dy)-.25*Math.abs(Math.log(z))-.002*Math.abs(t),dx,dy,c,s]); } }
+    list.sort((a,b)=>b[0]-a[0]); for (const l of list){ if (from.length>3) break; if (from.every(f=>Math.hypot(f[0]-l[1],f[1]-l[2])>.2)) from.push(l.slice(1)); } }
+  const val=(P,base)=>{ const G=fit(K.map((k,i)=>[k,P[i]])); return G?total(G)-.004*sum(P.map((p,i)=>(p[0]-base[i][0])**2+(p[1]-base[i][1])**2)):-1; };
+  const settle=(P,steps)=>{ const base=P; let score=val(P,base); for (const f of steps) for (let r=0;r<4;r++){ let any=false; for (const g of [[0,1,2,3],[0,1],[1,2],[2,3],[3,0],[0],[1],[2],[3]]) for (const [a,b] of [[f,0],[-f,0],[0,f],[0,-f]]){ const Q=P.map((p,i)=>g.includes(i)?[p[0]+a,p[1]+b]:p), v=val(Q,base); if (v>score+1e-5){ score=v; P=Q; any=true; } } if (!any) break; } return {P,score}; };
+  let best=null; for (const [dx,dy,c,s] of from){ const r=settle(K.map(([u,v])=>[mx+(u-mx)*c-(v-my)*s+dx,my+(u-mx)*s+(v-my)*c+dy]),[.12,.06]); r.score-=.04*Math.hypot(dx,dy); if (!best||r.score>best.score) best=r; }
+  const G=fit(K.map((k,i)=>[k,best.P[i]])), H=G&&fit(K.map(k=>[k,apply(H0,apply(G,k))])); return H?{H,score:best.score}:{H:H0,score:0};
+}
+// ---- Startraster: Die Scheiben sind rund. Ihre Ellipsen verraten die Neigung, ihr Größenverlauf die Perspektive.
+// Danach fehlen nur noch Drehung und Verschiebung: gesucht wird die Drehung, bei der alle Scheiben im gleichen Takt liegen.
+const DISC=.54, times=(...m)=>m.reduce((A,B)=>A.map(r=>[0,1,2].map(j=>r[0]*B[0][j]+r[1]*B[1][j]+r[2]*B[2][j])));
+function solve3(A,b){
+  const m=A.map((r,i)=>[...r,b[i]]);
+  for (let c=0;c<3;c++){ let p=c; for (let i=c+1;i<3;i++) if (Math.abs(m[i][c])>Math.abs(m[p][c])) p=i; if (Math.abs(m[p][c])<1e-12) return null; [m[c],m[p]]=[m[p],m[c]];
+    for (let i=0;i<3;i++) if (i!==c){ const f=m[i][c]/m[c][c]; for (let j=c;j<4;j++) m[i][j]-=f*m[c][j]; } }
+  return m.map((r,i)=>r[3]/r[i]);
+}
+const inv3=m=>{ const c=[0,1,2].map(j=>solve3(m,[0,1,2].map(i=>+(i===j)))); return [0,1,2].map(i=>[0,1,2].map(j=>c[j][i])); };
+function horizon(P){                                      // Scheiben werden nach hinten kleiner: Fläche^(1/3) ist linear im Bildort. Robust gegen Ausreißer.
+  let l=[0,0], w=P.map(()=>1); const y=P.map(p=>p[2]**(2/3));
+  for (let r=0;r<5;r++){ const A=[[.02*P.length,0,0],[0,.02*P.length,0],[0,0,0]], v=[0,0,0];
+    P.forEach((p,i)=>{ const f=[p[0]/100,p[1]/100,1]; for (let a=0;a<3;a++){ v[a]+=w[i]*f[a]*y[i]; for (let c=0;c<3;c++) A[a][c]+=w[i]*f[a]*f[c]; } });
+    const q=solve3(A,v); if (!q) break; l=[q[0]/100/q[2],q[1]/100/q[2]]; w=P.map((p,i)=>1/(1+((l[0]*p[0]+l[1]*p[1]+1-y[i]/q[2])/.04)**2)); }
+  return l;
+}
+function upright(list,P,[g,h]){                           // Perspektive g,h herausrechnen, dann die mittlere Ellipse zum Kreis machen
+  const C=[[],[],[]], Q=[];
+  for (let i=0;i<P.length;i++){ const [x,y]=P[i], d=g*x+h*y+1; if (d<.25) return null; Q.push([x/d,y/d]);
+    const J=[[(1-x*g/d)/d,-x*h/d/d],[-y*g/d/d,(1-y*h/d)/d]], [a,c,e]=list[i].cov, m=(i,j)=>J[i][0]*(a*J[j][0]+c*J[j][1])+J[i][1]*(c*J[j][0]+e*J[j][1]); C[0].push(m(0,0)); C[1].push(m(0,1)); C[2].push(m(1,1)); }
+  const [a,c,e]=C.map(median), k=4/DISC**2, s=Math.sqrt(Math.max(1e-9,a*e-c*c))*k, t=Math.sqrt((a+e)*k+2*s), R=[[(a*k+s)/t,c*k/t,0],[c*k/t,(e*k+s)/t,0],[0,0,1]], M=inv3(R);   // R: Wurzel der Ellipse
+  return {R,Q:Q.map(p=>[M[0][0]*p[0]+M[0][1]*p[1],M[1][0]*p[0]+M[1][1]*p[1]])};
+}
+function beats(Q){                                        // Drehung und Maßstab, bei denen alle Scheiben in den drei Gitterrichtungen im Takt liegen
+  const G=4*Math.PI/3, n=Q.length, all=[];
+  for (let z=.84;z<=1.2;z*=1.035) for (let deg=0;deg<60;deg+=2){ let v=0; const ph=[];
+    for (let q=0;q<3;q++){ const w=(deg+60*q)*Math.PI/180, kx=G/z*Math.cos(w), ky=G/z*Math.sin(w); let c=0, s=0; for (const p of Q){ const o=kx*p[0]+ky*p[1]; c+=Math.cos(o); s+=Math.sin(o); } v+=(c*c+s*s)/n/n; ph.push(Math.atan2(s,c)/G*z); }
+    all.push({v:v/3-.4*Math.abs(Math.log(z/1.02)),z,deg,ph}); }
+  all.sort((a,b)=>b.v-a.v); const turn=(a,b)=>Math.min(Math.abs(a-b),60-Math.abs(a-b)), next=all.find(p=>Math.abs(Math.log(all[0].z/p.z))>=.08||turn(all[0].deg,p.deg)>=7); return next?[all[0],next]:[all[0]];
+}
+function seeds(list){
+  const n=list.length; if (n<4) return []; const cx=mean(list.map(b=>b.x)), cy=mean(list.map(b=>b.y)), P=list.map(b=>[b.x-cx,b.y-cy,b.z]), l=n>5?horizon(P):[0,0], out=[];
+  for (const tilt of Math.hypot(...l)*Math.max(...P.map(p=>Math.hypot(p[0],p[1])))>.04?[l,[0,0]]:[[0,0]]){
+    const flat=upright(list,P,tilt); if (!flat) continue;
+    for (const {v,z,deg,ph} of beats(flat.Q)){ const w=deg*Math.PI/180, a=w+Math.PI/6, c=Math.cos(a)*z, s=Math.sin(a)*z, u=[Math.cos(w),Math.sin(w)], q=[Math.cos(w+Math.PI/3),Math.sin(w+Math.PI/3)], det=u[0]*q[1]-u[1]*q[0];
+      const m=times([[1,0,cx],[0,1,cy],[0,0,1]],inv3([[1,0,0],[0,1,0],[...tilt,1]]),flat.R,[[c,-s,(ph[0]*q[1]-ph[1]*u[1])/det],[s,c,(ph[1]*u[0]-ph[0]*q[0])/det],[0,0,1]]), H=m.flat().map(v=>v/m[2][2]).slice(0,8), I=invert(H);
+      const cells=new Map(list.map(b=>{ const p=apply(I,[b.x,b.y]), c=cellAt(...p), e=pos(...c); return Math.hypot(p[0]-e[0],p[1]-e[1])<.62?[key(...c),c]:null; }).filter(Boolean)); out.push({H,cells:[...cells.values()],v}); } }
+  return out;
+}
+// ---- Lesen: Scheiben und Seiten bewerten, danebenliegende Felder aussortieren, Zweifel kennzeichnen
+const vote=(nets,x)=>{ const l=nets.map(n=>run(n,x)); return l[0].map((_,i)=>mean(l.map(v=>v[i]))); };
+function discFeat(r,g,mids,G){                              // Farbe, Gleichmäßigkeit und Abstand zu den Farben des Feldes, auf dem sie liegt
+  const f=color(r.m,g), d=mids.filter(Boolean).map(p=>{ const q=color(p,g); return Math.hypot(f[0]-q[0],f[1]-q[1],.6*(f[2]-q[2])); }).sort((a,b)=>a-b);
+  return [...f,r.same,r.dev,r.out,r.fill,Math.min(1,r.rim[0]),Math.min(1,r.rim[1]),d.length?Math.min(1.2,d[0]):.5,d.length?Math.min(1.2,d[d.length>>1]):.6,...G.slice(5).map(m=>Math.max(-9,like(f,m)))];
+}
+// Gleiche Tiere haben auf einem Foto die gleiche Farbe: Klassenmittel an die Scheiben dieses Fotos heranziehen, dann neu bewerten
+function kin(R,G){
+  const D=R.filter(r=>r.p&&r.p[0]<.98); let Q=D.map(r=>r.p.slice(1).map(v=>v/(1-r.p[0]))); D.forEach(r=>{ r.raw=r.p; });
+  for (let t=0;t<5;t++){ const mu=[0,1,2,3,4].map(c=>{ let w=1; const q=G[5+c][0].slice(); D.forEach((r,i)=>{ const p=Q[i][c]*(1-r.raw[0]); w+=p; for (let j=0;j<3;j++) q[j]+=p*r.f[j]; }); return q.map(v=>v/w); });
+    Q=D.map(r=>{ const z=mu.map((m,c)=>Math.log(r.raw[c+1]+1e-6)-sum(m.map((v,j)=>Math.min(6,.5*((r.f[j]-v)/(G[5+c][1][j]*.5+.03))**2)))), top=Math.max(...z), q=z.map(v=>Math.exp(v-top)), s=sum(q); return q.map(v=>v/s); }); }
+  D.forEach((r,i)=>{ r.p=[r.raw[0],...Q[i].map(v=>v*(1-r.raw[0]))]; });
+}
+const away=(r,c)=>{ const [x,y]=pos(...c); return Math.hypot(r.x-x,r.y-y); };
+const spot=B=>(x,y)=>[(x-B.x0)/(B.w/S)*2-1,(y-B.y0)/(B.h/S)*2-1], clear=R=>R.filter(r=>r.v>1.02), cover=l=>l.map(r=>[r.x,r.y,.62]);
+const first=(B,cells,strong,seen)=>{ const at=spot(B), cov=cover(strong); return cells.map(c=>{ const k=key(...c); let t=seen?.get(k); if (!t){ const [x,y]=at(...pos(...c)); t={c,x,y,m:MIDS(sides(B,c,cov))}; seen?.set(k,t); } return t; }); };
+function lamp(B,R,cells,M,seen){                          // nur das gemeinsame Licht bestimmen
+  const at=spot(B), strong=clear(R); return light(first(B,cells,strong,seen),strong.filter(r=>cells.some(c=>away(r,c)<.45)).map(r=>{ const [x,y]=at(r.x,r.y); return {m:r.m,x,y}; }),M.gauss);
+}
+function look(B,R,cells,M,o0,seen=new Map()){             // alle Felder unter einem gemeinsamen Licht ansehen
+  const at=spot(B), o=o0||lamp(B,R,cells,M,seen); let T=first(B,cells,clear(R),seen);
+  const by=new Map(T.map(t=>[key(...t.c),t])); for (const r of R){ const t=by.get(key(...cellAt(r.x,r.y))); r.p=null; if (t){ const x=discFeat(r,gain(o,...at(r.x,r.y)),t.m,M.gauss); r.f16=x; r.f=x.slice(0,3); r.p=vote(M.disc,x).map(Math.exp); } }
+  kin(R,M.gauss);
+  const sure=R.filter(r=>r.p&&1-r.p[0]>.5), off=sure.map(r=>{ const [x,y]=pos(...cellAt(r.x,r.y)); return [r.x-x,r.y-y]; }), bias=off.length>4?[0,1].map(i=>median(off.map(v=>v[i]))):[0,0];
+  const cov=[...cover(sure),...sure.map(r=>[r.x-.7*bias[0],r.y-.7*bias[1],.6])];
+  T=T.map(({c,x,y})=>{ const t={c,s:sides(B,c,cov),x,y}, g=gain(o,x,y); t.f=[0,1,2,3,4,5].map(e=>sideFeat(t.s,e,g)); t.l=t.f.map(f=>f&&vote(M.side,f)); t.n=t.l.filter(Boolean).length; t.val=SIDES.map(s=>{ let v=0; for (let e=0;e<6;e++) if (t.l[e]) v+=t.l[e][s[e]]; return v; }); return t; });
+  return {o,T,bias,sure,at};
+}
+// Kante für Kante: liegt am Feldrand eine Fuge oder ein Farbwechsel? Auf dem Tisch fehlt das nach außen hin.
+const RIM=[]; for (let e=0;e<6;e++){ const a=e*Math.PI/3, l=[]; for (const t of [-.4,-.29,-.18,-.06,.06,.18,.29,.4]) l.push([.76,.82,.88,.93,.97,1.01,1.05,1.1,1.16,1.22].map(h=>{ const x=h*.866; return [Math.round((x*Math.cos(a)-t*Math.sin(a))*S),Math.round((x*Math.sin(a)+t*Math.cos(a))*S)]; })); RIM.push(l); }
+const RIMU=RIM.map(rows=>rows.map(r=>flat2(r,0))), RIMV=RIM.map(rows=>rows.map(r=>flat2(r,1))), RA=new Int32Array(24), RZ=new Int32Array(24), ROW=new Int32Array(10);
+function rims(B,c){
+  const [ci,cj]=B.at(...pos(...c)), {d,on,w,h}=B, lum=k=>d[k]+d[k+1]+d[k+2]+60, out=[];
+  for (let e=0;e<6;e++){ const seam=[]; let m=0; for (let q=0;q<8;q++){ const U=RIMU[e][q], V=RIMV[e][q]; let n=0; for (;n<10;n++){ const i=ci+U[n], j=cj+V[n], k=j*w+i; if (i<0||j<0||i>=w||j>=h||!on[k]) break; ROW[n]=k*3; } if (n<10) continue;
+      for (let i=0;i<3;i++){ RA[m]=ROW[i]; RZ[m++]=ROW[i+7]; } seam.push(Math.log(Math.min(lum(ROW[1])+lum(ROW[2]),lum(ROW[7])+lum(ROW[8]))/2/Math.min(lum(ROW[3]),lum(ROW[4]),lum(ROW[5]),lum(ROW[6])))); }
+    if (seam.length<4) continue; const a=[0,1,2].map(i=>byte(d,RA,m,i)), z=[0,1,2].map(i=>byte(d,RZ,m,i)), l=Math.min(sum(a),sum(z))/3+45; out.push(Math.min(1,Math.hypot(a[0]-z[0],a[1]-z[1],a[2]-z[2])/l)+Math.max(0,Math.min(.6,2*median(seam)))); }
+  return out.sort((a,b)=>a-b);
+}
+// Tischfarben aus dem Foto selbst: Häufigkeit auf sicheren Plättchen gegen Häufigkeit daneben (das geprüfte Feld zählt nicht mit)
+const bin=(p,n)=>(p[n*3]>>4)<<8|(p[n*3+1]>>4)<<4|p[n*3+2]>>4;
+function table(T,has){
+  const tile=new Float32Array(4096), rest=new Float32Array(4096); let nt=1, nr=1; for (const t of T){ const on=has.has(key(...t.c)), h=on?tile:rest; for (let n=0;n<240;n++) if (t.s.ok[n]){ h[bin(t.s.p,n)]++; on?nt++:nr++; } }
+  return t=>{ const on=has.has(key(...t.c)), own=new Map(); let n=0; for (let i=0;i<240;i++) if (t.s.ok[i]){ const b=bin(t.s.p,i); own.set(b,(own.get(b)||0)+1); n++; } let s=0; if (n<40) return .5;
+    for (const [b,k] of own){ const a=(tile[b]-(on?k:0)+.3)/(nt-(on?n:0)+200), r=(rest[b]-(on?0:k)+.3)/(nr-(on?0:n)+200); s+=k*r/(r+a); } return s/n; };
+}
+function tileFeat(t,R,B,tab){                             // spricht das Feld für ein Plättchen oder für den Tisch?
+  const no=t.l.filter(Boolean).map(l=>l[5]).sort((a,b)=>a-b), top=Math.max(...t.val), d=R.filter(r=>r.p&&away(r,t.c)<.62).map(r=>1-r.p[0]), n=t.n||1, e=t.rim||=rims(B,t.c), q=v=>Math.max(-7,v);
+  return [no.length?q(mean(no)):-1,no.length?q(no[0]):-1,no.length?q(no.at(-1)):-1,q(top/n),Math.max(0,...d),t.n/6,tab(t),e.length?e[0]:.3,e.length>1?e[1]:.3,e.length?median(e):.3];
+}
+// ---- Startraster aus dem Foto: mehrere Vermutungen; je besser eine auf den Plättchenkanten liegt, desto weiter vorn
+function starts(img){
+  const list=sameSize(discs(img))?.inl||[]; if (list.length<4) return [];
+  const g=list.length>4&&lattice(list.map(b=>[b.x,b.y]),median(list.map(b=>b.z))*1.3), all=[...(g?[g]:[]),...seeds(list)].filter(s=>s.cells.length>3);
+  return all.map(s=>{ const a=align(img,s.H,s.cells); return {...a,v:a.score*(s.cells.length/list.length)**.3,cells:s.cells,discs:list}; }).sort((a,b)=>b.v-a.v);
+}
+function grid(img){ const g=starts(img)[0]; return g?{...g,H:refine(edges(img),g.H,g.cells).H}:null; }
+const around=(cells,n=2)=>{ const has=new Set(cells.map(c=>key(...c))), out=[]; let ring=cells; for (let k=0;k<n;k++){ const next=[]; for (const c of ring) for (const [a,b] of DIRS){ const m=[c[0]+a,c[1]+b], q=key(...m); if (!has.has(q)){ has.add(q); next.push(m); out.push(m); } } ring=next; } return out; };
+function joined(T){                                       // die zusammenhängende Fläche mit der meisten Gewissheit
+  const map=new Map(T.map(t=>[key(...t.c),t])), seen=new Set(); let best=[], top=-1;
+  for (const t of T){ if (seen.has(key(...t.c))) continue; const part=[t]; seen.add(key(...t.c)); for (let i=0;i<part.length;i++) for (const [a,b] of DIRS){ const k=key(part[i].c[0]+a,part[i].c[1]+b); if (map.has(k)&&!seen.has(k)){ seen.add(k); part.push(map.get(k)); } } const v=sum(part.map(p=>p.pt)); if (v>top){ top=v; best=part; } }
+  return best;
+}
+const back=(A,H)=>{ const I=invert(H); return (x,y)=>apply(I,apply(A,[x,y])); };           // Feldkoordinaten von Raster A nach Raster H
+const moved=(A,H,cells)=>{ const f=back(A,H); return Math.max(...cells.map(c=>{ const [x,y]=pos(...c), p=f(x,y); return Math.hypot(p[0]-x,p[1]-y); })); };
+// Zu jedem Feld die Scheibe: die nächste gewinnt, jede nur einmal. Schräg von der Seite wirken alle Scheiben verschoben (bias).
+function assign(R,L){
+  const out=new Map(), used=new Set(), all=R.filter(r=>r.p&&1-r.p[0]>.15).flatMap(r=>L.T.map(t=>{ const [x,y]=pos(...t.c); return [Math.hypot(r.x-.8*L.bias[0]-x,r.y-.8*L.bias[1]-y),r,t]; }));
+  for (const [d,r,t] of all.filter(v=>v[0]<.9).sort((a,b)=>a[0]+.3*a[1].p[0]-b[0]-.3*b[1].p[0])){ const k=key(...t.c); if (out.has(k)||used.has(r)) continue; used.add(r); out.set(k,{r,d}); }
+  return out;
+}
+const clip=(v,a,b)=>Math.min(b,Math.max(a,v)), odds=p=>Math.log(clip(p,.002,.998)/(1-clip(p,.002,.998)));
+const blown=(p,n)=>p[n*3]>250&&p[n*3+1]>250||p[n*3+1]>250&&p[n*3+2]>250||p[n*3]+p[n*3+1]+p[n*3+2]>735;
+function attempt(img,M,g,E,given){                        // von einem Startraster aus Feld für Feld wachsen, Raster nachziehen, lesen
+  let H=g.H, cells=g.cells.map(c=>[...c]), B, R, T, L, pt=new Map(), old=null; const fixed=given?.exact, known=fixed&&given.cells.length>4;
+  for (let round=0;round<6;round++){
+    const more=known?[]:around(cells), all=[...cells,...more]; B=flatten(img,H,cells,known?1.9:3.6); R=old&&moved(old,H,cells)<.12?again(B,R,back(old,H)):rounds(B,all); old=H; if (known) break;
+    const seen=new Map(), o=lamp(B,R,cells,M,seen); T=look(B,R,all,M,o,seen).T; const tab=table(T,new Set(cells.filter(c=>!pt.size||pt.get(key(...c))>.9||g.cells.length<9).map(c=>key(...c)))), has=new Set(cells.map(c=>key(...c)));
+    for (const t of T) t.pt=t.n<3?0:Math.exp(run(M.tile,tileFeat(t,R,B,tab))[1]); pt=new Map(T.map(t=>[key(...t.c),t.pt]));
+    const now=joined(T.filter(t=>t.pt>.5)).map(t=>t.c), same=now.length===cells.length&&now.every(c=>has.has(key(...c))); if (now.length<4||now.length>36) return null;  // ein Spielfeld hat 23 Plättchen
+    cells=now; if (same&&round) break; if (fixed) continue; if (!round) H=align(img,H,cells,false).H; H=refine(E,H,cells).H;
+  }
+  // von Plättchen umschlossene Lücken sind meist überblendete Plättchen: mitnehmen, aber zum Prüfen
+  if (!known&&cells.length<23){ const has=new Set(cells.map(c=>key(...c))), hole=around(cells,1).filter(c=>DIRS.filter(d=>has.has(key(c[0]+d[0],c[1]+d[1]))).length>4); cells=[...cells,...hole.slice(0,23-cells.length)]; }
+  R=seek(B,cells,R); L=look(B,R,cells,M); const D=assign(R,L), sure=mean(L.T.map(t=>Math.max(...t.val)/(t.n||1)));
+  const edge=c=>{ const [x,y]=pos(...c); return Array.from({length:6},(_,i)=>apply(H,[x+Math.cos((60*i-30)*Math.PI/180),y+Math.sin((60*i-30)*Math.PI/180)])).filter(([u,v])=>u<1||v<1||u>img.width-2||v>img.height-2).length; };
+  const list=L.T.map(t=>{ const k=key(...t.c), top=Math.max(...t.val), best=t.val.indexOf(top), d=D.get(k), p=d?d.r.p:[1,0,0,0,0,0], round=d?.r||R.filter(r=>r.p&&r.v>.7&&away(r,t.c)<.5).sort((a,b)=>b.v-a.v)[0], raw=round?.raw||round?.p||p, beast=d&&p[0]<.5?p.indexOf(Math.max(...p.slice(1))):0, own=known?1:pt.get(k)??0;
+    const w=t.val.map(v=>Math.exp((v-top)*.6)), z=sum(w), land=w.map((v,i)=>[v/z,i]).sort((a,b)=>b[0]-a[0]).slice(0,3), gap=top-Math.max(...t.val.filter((_,i)=>i!==best)); let hot=0, n=0; for (let i=0;i<240;i++) if (t.s.ok[i]){ n++; if (blown(t.s.p,i)) hot++; } hot/=n||1;
+    return {c:t.c,k,best,land,p,beast,d,own,hot,t,cut:edge(t.c),fl:[clip(gap,0,14),top/(t.n||1),t.n/6,odds(own),land[0][0],hot,sure],fa:[beast?1:0,odds(p[beast]),odds(raw[beast]),d?d.d:0,round?round.v:0,round?round.fill:0,round?Math.min(1,round.rim[0]):0,odds(own),hot,sure,...core(B,t.c)]}; });
+  for (const x of list){ x.good=[M.land,M.beast].map((n,i)=>n?Math.exp(vote(n,i?x.fa:x.fl)[1]):i?x.p[x.beast]:x.land[0][0]);
+    if (!x.beast&&x.fa[11]>.8) x.good[1]=0; }  // in der Mitte liegt etwas Fremdes, aber kein bekanntes Tier
+  return {H,cells,B,R,L,list,pt,sure,fixed,worth:sum(list.map(x=>x.good[0]*x.own))*Math.exp(sure)};
+}
+// Beschreiben zwei Startraster dieselben Felder?
+const twin=(A,b)=>{ const f=back(b.H,A.H); return mean(b.cells.map(c=>{ const p=f(...pos(...c)), q=pos(...cellAt(...p)); return Math.hypot(p[0]-q[0],p[1]-q[1]); }))<.13; };
+function read(img,model,given){
+  const E=given?.exact?null:edges(img), M=model; let list=given?[given]:starts(img), top=null;
+  if (given&&given.cells.length<5){ const I=invert(given.H), c=new Map((given.discs||[]).map(d=>cellAt(...apply(I,[d.x,d.y]))).map(c=>[key(...c),c])); list=c.size>3?[{...given,cells:[...c.values()]}]:[]; }
+  const tried=[]; for (const g of list){ if (tried.length>2||g.v<(list[0].v||0)*.62) break; if (tried.some(t=>twin(t,g))) continue; tried.push(g);
+    const r=attempt(img,M,g,E,given); if (r&&(!top||r.worth>top.worth)) top=r; if (r&&r.sure>-.3&&r.worth>r.list.length*.65) break; }
+  if (!top) return null; const {H,cells,list:X,pt,L}=top, limit=M.limit||[.9,.9,.9];
+  // mehr als 23 Plättchen gibt es nicht: dann sind die schwächsten verdächtig
+  const spare=X.length>23&&!top.fixed?new Set([...X].sort((a,b)=>a.own-b.own).slice(0,X.length-23)):new Set();
+  const tiles=X.map(x=>{ const [i,j,rot]=SETUPS[x.best], land=x.good[0]<limit[0], beast=x.good[1]<limit[1], edge=x.own<limit[2]||spare.has(x), check=land||beast||edge;
+    const alt=x.land.flatMap(([p,i])=>x.p.map((q,m)=>({i,m,p:p*q}))).sort((a,b)=>(b.i===x.best&&b.m===x.beast)-(a.i===x.best&&a.m===x.beast)||b.p-a.p).filter((v,n)=>n===0||v.p>.004).slice(0,3).map(({i,m,p})=>({a:HABITATS[SETUPS[i][0]],b:HABITATS[SETUPS[i][1]],rot:SETUPS[i][2],animal:m?ANIMALS[m-1]:null,p:+p.toFixed(3)}));
+    return {q:x.c[0],r:x.c[1],a:HABITATS[i],b:HABITATS[j],rot,animal:x.beast?ANIMALS[x.beast-1]:null,check,why:!check?null:edge?'edge':land&&x.hot>.25?'glare':land&&beast?'both':land?'land':'animal',alt}; });
+  const near=[...pt].filter(([k,p])=>p>.15&&!X.some(x=>x.k===k)).length;
+  return {H,cells,tiles,offset:L.o,found:X.filter(x=>x.beast).length,quality:quality(img,top,tiles,near),proof:X.map(x=>({k:x.k,sides:x.t.f.map(f=>f&&pack(f,SIDE_RANGE)),disc:x.d?pack(x.d.r.f16,DISC_RANGE):null,trust:[x.fl,x.fa,x.own]}))};
+}
+// ---- Wie gut ist das Foto? Billige Messungen auf den gefundenen Feldern
+function quality(img,{H,L,B,list,pt,fixed},tiles,near){
+  const {width:W,height:Hh,data:d}=img, mid=pos(...list[list.length>>1].c), o=apply(H,mid), J=[[1,0],[0,1]].map(v=>{ const p=apply(H,[mid[0]+v[0]*.1,mid[1]+v[1]*.1]); return [(p[0]-o[0])*10,(p[1]-o[1])*10]; });
+  const a=J[0][0]**2+J[0][1]**2, b=J[1][0]**2+J[1][1]**2, c=J[0][0]*J[1][0]+J[0][1]*J[1][1], t=Math.sqrt((a-b)**2/4+c*c), long=Math.sqrt((a+b)/2+t), flat=Math.sqrt(Math.max(1,(a+b)/2-t))/long;
+  const lum=[]; let hot=0, n=0, fine=0, wide=0; for (const x of list){ const {p,ok}=x.t.s; for (let i=0;i<240;i+=3) if (ok[i]){ lum.push((p[i*3]+p[i*3+1]+p[i*3+2])/3); } if (x.hot>.3) hot++;
+    const q=apply(H,pos(...x.c)), r=long*.8; for (let k=0;k<60;k++){ const u=Math.round(q[0]+r*((k*37%60)/30-1)), v=Math.round(q[1]+r*flat*((k*23%60)/30-1)); if (u<5||v<5||u>W-6||v>Hh-6) continue; const g=(x,y)=>{ const k=(y*W+x)*4; return d[k]+d[k+1]+d[k+2]; }; fine+=Math.abs(g(u,v)-g(u+1,v))+Math.abs(g(u,v)-g(u,v+1)); wide+=Math.abs(g(u,v)-g(u+4,v))+Math.abs(g(u,v)-g(u,v+4)); n++; } }
+  const m={hell:median(lum),scharf:fine/(wide||1),flach:flat,groesse:long,spiegel:hot,rand:list.filter(x=>x.cut).length}, h=[];
+  if (m.rand>0) h.push('angeschnitten'); if (m.hell<LIMITS.dark) h.push('dunkel'); if (m.scharf<LIMITS.blur) h.push('unscharf'); if (hot>1) h.push('spiegelung'); if (long<LIMITS.far) h.push('zu weit weg'); if (flat<LIMITS.tilt) h.push('schräg'); if (tiles.length<23||near) h.push('unvollständig');
+  const open=tiles.filter(t=>t.check).length/tiles.length; return {level:open>.45||tiles.length<10?'bad':open>.2||h.some(x=>x!=='unvollständig'&&x!=='schräg')?'ok':'good',hints:h,m};
+}
+const LIMITS={dark:52,blur:.27,far:32,tilt:.55};
+// ---- Aus bestätigten Plättchen der eigenen Fotos lernen. Merkmale als kurze Zeichenkette, ein Zeichen je Wert.
+const ABC='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', SIDE_RANGE=[...Array(5).fill([-.8,1.4]),...Array(5).fill([-1,1.3]),...Array(5).fill([-3.6,.3]),...Array(3).fill([0,1])];
+const DISC_RANGE=[[-.8,1.4],[-1,1.3],[-3.6,.3],[0,1],[0,.6],[0,1],[0,1],[0,1],[0,1],[0,1.2],[0,1.2],...Array(5).fill([-9,6])];
+const pack=(f,R)=>f.map((v,i)=>ABC[Math.round(clip((v-R[i][0])/(R[i][1]-R[i][0]),0,1)*63)]).join(''), unpack=(s,R)=>[...s].map((c,i)=>R[i][0]+ABC.indexOf(c)/63*(R[i][1]-R[i][0]));
+function samples(result,tiles){                           // nach dem Bestätigen: je Plättchen Merkmale und richtige Antwort
+  const by=new Map((result?.proof||[]).map(p=>[p.k,p])), o=(result?.offset||[]).slice(0,3).map(v=>+v.toFixed(2));
+  return tiles.flatMap(t=>{ const p=by.get(key(t.q,t.r)); return p&&t.a?[{sides:p.sides,disc:p.disc,edges:[0,1,2,3,4,5].map(d=>Cascadia.edge(t,d)).join(''),animal:t.animal||null,offset:o}]:[]; });
+}
+function tune(net,X,Y,W,rounds,rate){                    // wenige kleine Schritte, die das Netz nie weit von der Grundfassung wegziehen
+  const {n,h,c,mu,sd}=net, a=Float64Array.from(net.a), b=Float64Array.from(net.b), y=new Float64Array(h+1), o=new Float64Array(c), dy=new Float64Array(h); y[h]=1; let seed=17;
+  for (let r=0;r<rounds;r++){ for (let s=0;s<X.length;s++){ seed=(seed*48271)%2147483647; const i=seed%X.length, w=W[i]; if (!w) continue; const x=X[i].map((v,j)=>clip((v-mu[j])/sd[j],-6,6));
+      for (let j=0;j<h;j++){ let v=a[j*(n+1)+n]; for (let k=0;k<n;k++) v+=a[j*(n+1)+k]*x[k]; y[j]=Math.tanh(v); } let top=-1e9; for (let q=0;q<c;q++){ let v=0; for (let j=0;j<=h;j++) v+=b[q*(h+1)+j]*y[j]; o[q]=v; top=Math.max(top,v); } let z=0; for (let q=0;q<c;q++) z+=o[q]=Math.exp(o[q]-top);
+      dy.fill(0); for (let q=0;q<c;q++){ const g=(o[q]/z-(q===Y[i]?.97:.03/(c-1)))*w*rate; for (let j=0;j<h;j++) dy[j]+=g*b[q*(h+1)+j]; for (let j=0;j<=h;j++) b[q*(h+1)+j]-=g*y[j]; }
+      for (let j=0;j<h;j++){ const g=dy[j]*(1-y[j]*y[j]); for (let k=0;k<n;k++) a[j*(n+1)+k]-=g*x[k]; a[j*(n+1)+n]-=g; } }
+    for (let i=0;i<a.length;i++) a[i]+=.15*(net.a[i]-a[i]); for (let i=0;i<b.length;i++) b[i]+=.15*(net.b[i]-b[i]); }
+  return {...net,a:[...a],b:[...b]};
+}
+function learn(model,list,weight=1){                     // angepasstes Modell; Ausreißer (Vertipper, falsch gelegtes Raster) zählen kaum
+  const X=[[],[]], Y=[[],[]], W=[[],[]], trust=(nets,x,y)=>clip(1.5+vote(nets,x)[y]/5,0,1);
+  for (const s of list||[]){ if (!/^[MFPWR]{6}$/.test(s?.edges||'')||!Array.isArray(s.sides)) continue; const f=s.sides.map(v=>typeof v==='string'&&v.length===18?unpack(v,SIDE_RANGE):null), y=[...s.edges].map(c=>HABITATS.indexOf(c)), w=f.map((x,e)=>x?trust(model.side,x,y[e]):0), all=mean(w.filter((_,e)=>f[e]));
+    if (all>.25) f.forEach((x,e)=>{ if (x){ X[0].push(x); Y[0].push(y[e]); W[0].push(w[e]*all); } });
+    if (typeof s.disc==='string'&&s.disc.length===16){ const x=unpack(s.disc,DISC_RANGE), y=s.animal?1+ANIMALS.indexOf(s.animal):0; if (y>=0&&(s.animal||x[3]<2)){ X[1].push(x); Y[1].push(y); W[1].push(trust(model.disc,x,y)); } } }
+  const n=X[0].length/6, much=clip(weight,0,1)*n/(n+8), mix=(old,neu)=>({...old,a:old.a.map((v,i)=>v+much*(neu.a[i]-v)),b:old.b.map((v,i)=>v+much*(neu.b[i]-v))}); if (n<4) return model;
+  const go=(nets,k,rounds)=>X[k].length>9?nets.map(net=>mix(net,tune(net,X[k],Y[k],W[k],rounds,.006))):nets; const r=Math.round(clip(2400/X[0].length,2,8));
+  return {...model,side:go(model.side,0,r),disc:go(model.disc,1,r+4),learned:Math.round(n)};
+}
+root.Scan={blobs,histogram,clusters,discs,sameSize,edges,refine,align,seeds,starts,attempt,grid,CLASSES,S,flatten,probe,rounds,again,seek,nudge,core,unitAt,shrink,median,sides,MIDS,sideFeat,discFeat,tileFeat,table,rims,run,vote,light,gain,color,like,kin,look,around,joined,read,samples,learn,SIDES,SETUPS,start:img=>starts(img)[0]||null};
+})(typeof window==='undefined'?globalThis:window);

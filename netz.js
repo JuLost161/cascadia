@@ -1,0 +1,69 @@
+// Verbindung übers Internet, wenn kein Mac als Server da ist: Die Handys treffen sich an einem „Tisch“ in einer Firebase-Datenbank, ohne deren Bibliothek.
+// Eingeschaltet nur durch <meta name="cascadia-netz" content="https://….firebasedatabase.app"> in der Seite (siehe website.js). Fotos bleiben auf dem Gerät.
+// Ablage: tische/<Code>/<games|boards>/<id> = {j: Eintrag als Text, '' heißt gelöscht, v: Fassung, b: Gerät, t: Ankunft nach der Uhr der Datenbank, a: Alter bei der Ankunft in ms}.
+// Die Regeln (firebase.rules.json) nehmen nur v = bisherige Fassung + 1 an. So merkt ein Handy, wenn ihm jemand zuvorgekommen ist, statt dessen Änderung zu überschreiben.
+(root => {
+const conf=document.querySelector('meta[name="cascadia-netz"]'), DB=conf?.content.replace(/\/+$/,''), ABC='abcdefghijkmnpqrstuvwxyz23456789', CODE=/^[a-km-z2-9]{20}$/, PATH=/^(games|boards)\/[\w-]{1,40}$/, MAX=9000;
+if (!DB||!/^https?:\/\//.test(DB)) return;
+const recall=(k,d)=>{ try { return JSON.parse(localStorage.getItem(k))??d; } catch { return d; } }, retain=(k,v)=>{ try { localStorage.setItem(k,JSON.stringify(v)); } catch {} };
+const fresh=()=>[...crypto.getRandomValues(new Uint8Array(20))].map(b=>ABC[b&31]).join(''), read=text=>{ const c=/#t-([^&#\s]+)/.exec(text||'')?.[1]; return CODE.test(c||'')?c:null; };
+
+/* ---------- Tisch: steht in der Adresse, damit Lesezeichen und Startbildschirm ihn behalten ---------- */
+// Welcher Tisch gilt? Ein Verlaufseintrag dieser Seite (history.state) bleibt am Tisch dieses Tabs, auch wenn er noch den alten Code trägt. Das Symbol auf dem Startbildschirm
+// trägt immer den Code vom Hinzufügen, dort gilt der zuletzt benutzte Tisch. Sonst gewinnt der Code in der Adresse. Ein leerer Tisch verdrängt nie einen gemerkten, an dem schon jemand saß.
+const tab=c=>{ try { if (c) sessionStorage.setItem('cascadia.tisch',c); return sessionStorage.getItem('cascadia.tisch'); } catch { return null; } }, seen=recall('cascadia.tisch','');
+const icon=(navigator.standalone||matchMedia('(display-mode:standalone)').matches)&&performance.getEntriesByType('navigation')[0]?.type==='navigate';
+const code=[history.state&&tab(),icon&&seen,read(location.hash),seen,conf.dataset.tisch].find(c=>CODE.test(c||''))||fresh(), link=c=>location.origin+location.pathname+'#t-'+c;
+const mark=(c,state)=>{ try { history.replaceState(state,'','#t-'+c); return true; } catch { return false; } };
+tab(code); if (!recall('cascadia.tische',{})[seen]) retain('cascadia.tisch',code); if (!/^#[ebr]-/.test(location.hash)) mark(code,{...history.state,tisch:code}); document.querySelector('#codefoto')?.setAttribute('capture','environment');
+const go=c=>{ retain('cascadia.tisch',c); tab(c); if (!mark(c,{tisch:c})) location.replace(link(c)); location.reload(); };
+addEventListener('popstate',()=>{ const c=read(location.hash); if (c&&c!==code&&history.state) mark(code,{...history.state,tisch:code}); });        // Zurück-Geste nach einem Tischwechsel
+addEventListener('hashchange',()=>{ const c=read(location.hash); if (c&&c!==code&&!history.state) go(c); });                                    // neuer Link im selben Tab
+const table={ code, from:read, go, make:()=>go(fresh()), others:()=>Object.entries(recall('cascadia.tische',{})).filter(([c,t])=>c!==code&&CODE.test(c)&&t?.names?.length).sort((a,b)=>b[1].at-a[1].at).slice(0,4).map(([c,t])=>({code:c,names:t.names.map(String)})),
+  note(names){ if (!names.length) return; const all=recall('cascadia.tische',{}); if (recall('cascadia.tisch','')!==code) retain('cascadia.tisch',code); if (all[code]?.names?.join()===names.join()) return; all[code]={names,at:Date.now()}; retain('cascadia.tische',Object.fromEntries(Object.entries(all).sort((a,b)=>b[1].at-a[1].at).slice(0,8))); } };
+
+function line(error){
+  const raw=new Map(), at=p=>`${DB}/tische/${code}/${p}.json`; let skew=0, epoch=0;              // raw: Pfad → {j,v,b,at,t}, at: angekommen, t: getippt. skew: Uhr der Datenbank minus Uhr hier
+  const good=d=>d&&typeof d.j==='string'&&Number.isInteger(d.v)&&d.v>0?{j:d.j,v:d.v,b:String(d.b),at:+d.t||0,t:(+d.t||0)-(+d.a||0)}:null, value=d=>{ if (!d?.j) return null; try { const v=JSON.parse(d.j); return v&&typeof v==='object'&&!Array.isArray(v)?v:null; } catch { return null; } };
+  const learn=(p,d)=>{ const old=raw.get(p); if (!d||old&&old.v>d.v) return false; raw.set(p,d); skew=Math.max(skew,d.at-Date.now()); return true; };      // kommt etwas „aus der Zukunft“, geht die Uhr hier nach
+  // Eine kleinere Fassung mit späterer Zeit gibt es nur, wenn die Datenbank zwischendurch geleert wurde: dann alles Gemerkte vergessen.
+  const reborn=(p,x)=>{ const old=raw.get(p), d=good(x); return !!old&&!!d&&d.v<old.v&&d.at>old.at; }, forget=()=>{ epoch++; raw.clear(); };
+  async function ask(p,body){ const c=new AbortController(), t=setTimeout(()=>c.abort(),8000); let r, v=null;     // null als Antwort auf eine Änderung: abgelehnt. POST mit text/plain spart die Vorabfrage des Browsers, sonst ginge beim Schließen der Seite nichts mehr hinaus
+    try { r=await fetch(at(p)+(body?'?x-http-method-override=PUT':''),body?{method:'POST',body:JSON.stringify(body),headers:{'content-type':'text/plain'},signal:c.signal,keepalive:true}:{cache:'no-store',signal:c.signal}); v=await r.json(); } catch { throw error('network','Keine Verbindung'); } finally { clearTimeout(t); }
+    if (r.ok) return v; if (body&&(r.status===401||r.status===403)) return null; throw error(r.status===400?'refused':'busy',v?.error); }     // Lesen gesperrt: nur gerade nicht erreichbar, die Änderung bleibt in der Warteschlange
+  const filled=(p,j)=>{ if (!j||!p.startsWith('boards/')) return false; try { const v=JSON.parse(j); return !!(v.tiles?.length||v.cones||v.ready); } catch { return false; } };      // eine ausgefüllte Landschaft weicht nie einem leeren Platz
+  const rest=()=>new Promise(r=>setTimeout(r,4000));
+  async function send(p,w){
+    if (!PATH.test(p)) throw error('refused','Unbekannter Pfad'); if ((w.json||'').length>MAX) throw error('refused','Eintrag zu groß'); const seen=/^netz(\d+):(\d+)$/.exec(w.on||''), known=seen&&+seen[1]===epoch?+seen[2]:null;
+    for (let i=0;i<8;i++){ const old=raw.get(p), v=old?.v||0, other=old&&old.b!==w.by, skip=()=>({skipped:true,rev:v,boot:'netz'+epoch,data:value(old)});
+      // Dieselben Regeln wie in server.js: Nachgereichtes wirft nichts Neueres um, und auf einem alten Stand Getipptes auch nicht.
+      if (w.late&&other&&known!==v&&old.t>w.made+skew&&!(filled(p,w.json)&&old.j&&!filled(p,old.j))) return skip(); if (w.json!==null&&old&&(w.on==='new'?other&&old.j:known!==null&&v>known&&(other||!old.j))) return skip();
+      if (w.json===null&&!old?.j&&old) return {rev:v,boot:'netz'+epoch};
+      const sent=Date.now(), r=good(await ask(p,{j:w.json??'',v:v+1,b:w.by,t:{'.sv':'timestamp'},a:w.late?Math.min(2592e6,Math.max(0,Date.now()-w.made)):0})); if (r){ if (r.at) skew=r.at-(sent+Date.now())/2; learn(p,r); return {rev:r.v,boot:'netz'+epoch}; }
+      const now=good(await ask(p)); if ((now?.v||0)===v){ await rest(); throw error('refused','Die Datenbank nimmt den Eintrag nicht an'); } if ((now?.v||0)<v) forget(); learn(p,now); }           // jemand war schneller: neu entscheiden
+    throw error('busy','Zu viel Betrieb'); }
+  function stream(me,on){ const s=new EventSource(`${DB}/tische/${code}.json`), hear=(n,f)=>s.addEventListener(n,e=>{ let m=null; try { m=JSON.parse(e.data); } catch {} f(m); });
+    s.onopen=()=>on.open?.();
+    hear('put',m=>{ const k=String(m?.path||'').split('/').filter(Boolean);
+      if (!k.length){ const docs=[]; if (raw.size&&m&&(m.data===null||[...raw.keys()].some(p=>{ const [c,id]=p.split('/'); return reborn(p,m.data?.[c]?.[id]); }))) forget(); for (const c of ['games','boards']) for (const [id,x] of Object.entries(m?.data?.[c]||{})){ const d=good(x); if (!d||!PATH.test(c+'/'+id)) continue; learn(c+'/'+id,d); docs.push({c,id,data:value(d),rev:d.v}); } return on.all({boot:'netz'+epoch,docs}); }
+      const p=k.join('/'), d=good(m.data); if (k.length!==2||!PATH.test(p)||!d) return on.lost(); if (reborn(p,m.data)){ forget(); return on.lost(); } if (!learn(p,d)) return on.ping(0); const v=value(d); v?on.set({c:k[0],id:k[1],data:v,rev:d.v}):on.del({c:k[0],id:k[1],rev:d.v}); });
+    hear('patch',()=>on.lost()); hear('keep-alive',()=>on.ping(0)); hear('cancel',()=>on.lost()); hear('auth_revoked',()=>on.lost()); s.onerror=()=>on.lost(); return s; }
+  return {store:'cascadia.netz.'+code,silent:50000,first:60000,keep:2592e6,send,stream,assets:null};
+}
+function start({connect,error}){
+  const lan=connect({lan:false,urls:[link(code)],name:'Internet'},line(error)), db=lan.db, KEY='cascadia.learn', ears=new Set(), theirs=new Map();
+  // Mitlernen: Jede bestätigte Landschaft hinterlässt Farbwerte mit der richtigen Antwort (nur Zahlen, nie das Foto). Sie bleiben auf dem Gerät und gehen an den Tisch, damit
+  // die Fotoerkennung auf allen Handys der Runde besser wird. Ablage: proben/<Code>/<Zeit>-<Spieler>, getrennt von den Partien, geladen werden nur die neuesten.
+  const own=()=>recall(KEY,{}), at=k=>`${DB}/proben/${code}${k?'/'+k:''}.json`, ring=()=>{ for (const f of ears) f(shots()); };
+  const shots=()=>{ const all=new Map(theirs); for (const [id,v] of Object.entries(own())) if (v?.samples) all.set(v.key||id,{...v,id}); return {docs:[...all.values()].sort((a,b)=>a.created-b.created).map(v=>({id:v.id,data:()=>v})),metadata:{fromCache:false}}; };
+  async function push(){ for (const [id,v] of Object.entries(own())) if (v?.key&&v.at!==code) try { const r=await fetch(at(v.key)+'?x-http-method-override=PUT',{method:'POST',headers:{'content-type':'text/plain'},body:JSON.stringify(JSON.stringify({id,created:v.created,samples:v.samples}))});
+      const all=own(); if ((r.ok||r.status===401)&&all[id]?.created===v.created){ all[id].at=code; retain(KEY,all); } } catch { return; } }       // ohne Netz: beim nächsten Mal
+  async function pull(){ try { const v=await (await fetch(at()+'?orderBy=%22%24key%22&limitToLast=16',{cache:'no-store'})).json(); theirs.clear();
+      for (const [key,j] of Object.entries(v||{})) try { const d=JSON.parse(j); if (Array.isArray(d.samples)) theirs.set(key,{id:String(d.id),key,created:+d.created||0,samples:d.samples.slice(0,40)}); } catch {} ring(); } catch {} }
+  const put=(id,v)=>{ const all=own(), key=all[id]?.key||(+v?.created||Date.now()).toString(36)+'-'+id; delete all[id]; if (v) all[id]={...v,key}; retain(KEY,Object.fromEntries(Object.entries(all).slice(-24))); push(); return Promise.resolve(); };
+  let ready=null, soon=0; db.collection('boards').onSnapshot(s=>{ if (s.metadata.fromCache) return; const now=s.docs.filter(d=>d.data().ready).map(d=>d.id).sort().join(); if (now===ready) return; clearTimeout(soon); soon=setTimeout(pull,ready===null?200:2500); ready=now; });   // jemand hat bestätigt: gleich mitlernen
+  lan.db={ doc:p=>p.startsWith('learn/')?{id:p.slice(6),path:p,set:v=>put(p.slice(6),v),delete:()=>put(p.slice(6),null)}:db.doc(p), collection:c=>c==='learn'?{onSnapshot(f){ ears.add(f); Promise.resolve().then(()=>f(shots())); return ()=>ears.delete(f); }}:db.collection(c) };
+  lan.table=table; return lan;
+}
+root.Netz={start};
+})(window);
