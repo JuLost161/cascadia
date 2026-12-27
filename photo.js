@@ -18,6 +18,7 @@ function scan(img,start){
 }
 async function job(p,fn){                                 // ein Leseauftrag je Spieler, mit Fortschritt, Abbruch und Fehlertext
   const l=L(p.id); l.run?.ctl.abort(); const run=l.run={text:'Landschaft wird gelesen',step:1,ctl:new AbortController()}; l.error=''; draw(); await nap();
+  if (p.ready&&!S.games.get(p.gid)?.done){ await S.lan?.fresh?.(); if (l.run!==run) return; if (l.missed){ l.run=null; catchUp(p.id,l); l.run=run; } p.ready=false; saveP(p); }      // wer neu fotografiert, hat noch nicht bestätigt, das sehen auch die anderen. Vorher nachholen, was sie eingetragen haben, während hier die Kamera offen war
   const step=(text,n,slow)=>{ run.text=text; run.step=n; run.slow=slow; if (l.run===run) draw(); };
   try { await fn(l,run,step); }
   catch(e){ if (e?.code!=='cancelled'&&l.run===run){ l.error=why(e); if (!e?.code) console.error(e); if (l.photo&&!p.tiles.length&&e?.code!=='photo'){ l.grid=l.grid||Vision.defaultGrid(l.photo.width,l.photo.height); l.align=true; } } }
@@ -41,9 +42,9 @@ async function byClaude(p,l,run,step){                    // Ausweichweg, wenn d
 async function accept(p,run,tiles,quality){
   const l=L(p.id); if (l.run!==run) return; if (!tiles.length) throw {code:'none'};
   const flat=await Vision.flat(l.photo,l.grid.H,tiles.map(t=>[t.q,t.r])); if (l.run!==run) return;
-  const now=people.get(p.id); if (!now) return; l.missed=null; l.undo=[]; l.align=false; l.hand=false; l.quality=quality||null; l.first=tiles.filter(t=>t.check).length;
-  now.tiles=tiles; now.ready=false; l.flat={url:URL.createObjectURL(flat.blob),box:flat.box}; if (S.pid===p.id){ S.sel=null; S.mode='draw'; S.fresh=p.id; setTimeout(()=>{ S.fresh=null; },2500); if (!tiles.some(t=>t.check)) l.look=true; }
-  saveP(now); store(now.id,flat);
+  const now=people.get(p.id); if (!now) return; l.missed=null; l.undo=[]; l.align=false; l.hand=false; l.quality=quality||null; l.anyway=false; l.first=tiles.filter(t=>t.check).length; l.help=Object.fromEntries(tiles.filter(t=>t.check).map(t=>[key(t.q,t.r),{why:t.why,alt:t.alt}]));
+  l.shot=now.shot=uid(); now.tiles=tiles; now.ready=false; l.flat={url:URL.createObjectURL(flat.blob),box:flat.box}; if (S.pid===p.id){ S.sel=null; S.mode='draw'; S.fresh=p.id; setTimeout(()=>{ S.fresh=null; },2500); if (!tiles.some(t=>t.check)) l.look=true; }
+  saveP(now); store(now.id,flat); keep(now.id,flat.blob);
 }
 const reread = p => job(p,async(l,run)=>{                 // nach dem Anpassen des Rasters
   const {img,f}=small(l.photo), known=l.grid.cells.length>=5?l.grid.cells:null, H=zoom(l.grid.H,f), same=Scan.sameSize(Scan.discs(img));
@@ -51,7 +52,7 @@ const reread = p => job(p,async(l,run)=>{                 // nach dem Anpassen d
 });
 const askClaude = p => job(p,async(l,run,step)=>{         // nur die unsicheren Plättchen nachlesen lassen
   step('Claude sieht sich die unsicheren Plättchen an',2,true); const open=p.tiles.filter(t=>t.check), got=await Vision.read(await caps.sample,l.photo,l.grid.H,open.map(t=>[t.q,t.r]),run.ctl.signal,true); if (l.run!==run) return;
-  const by=new Map(got.map(t=>[key(t.q,t.r),t])); l.undo.push(copy(p.tiles)); p.tiles=p.tiles.map(t=>{ if (!t.check) return t; const n=by.get(key(t.q,t.r)); return n&&n.a?n:t; }); saveP(p);
+  const by=new Map(got.map(t=>[key(t.q,t.r),t])); for (const [k,n] of by) if (n.a&&l.help) delete l.help[k]; l.undo.push(copy(p.tiles)); p.tiles=p.tiles.map(t=>{ if (!t.check) return t; const n=by.get(key(t.q,t.r)); return n&&n.a?n:t; }); saveP(p);
 });
 async function store(pid,flat){                           // entzerrtes Foto dauerhaft ablegen
   const p0=people.get(pid), g=p0&&S.games.get(p0.gid); if (!g||g.demo||g.guest||S.readonly) return; const as=await caps.assets, l=L(pid); if (!as) return;
@@ -62,7 +63,21 @@ function learnFrom(p){                                    // bestätigte Landsch
   const l=live.get(p.id); if (!l?.scan||!Scan.samples||p.tiles.some(t=>t.check)) return;
   try { const samples=Scan.samples(l.scan,p.tiles); if (!samples?.length) return; const doc={id:p.id,created:Date.now(),samples}; learned.set(p.id,doc); model.cache=null; if (!S.games.get(p.gid)?.guest&&!S.readonly) mark('learn/'+p.id,()=>doc); } catch(e){ console.error(e); }
 }
-const photoOf = p => { const l=live.get(p.id); if (l?.flat) return {url:l.flat.url,box:l.flat.box}; return p.photo&&(!S.lan||S.lan.assets)?{url:S.lan?S.lan.assets.url(p.photo.asset):'/_blob/'+encodeURIComponent(p.photo.asset),box:p.photo.box}:null; };
+const photoOf = p => { const l=remember(p); if (l?.flat) return {url:l.flat.url,box:l.flat.box}; return p.photo&&(!S.lan||S.lan.assets)?{url:S.lan?S.lan.assets.url(p.photo.asset):'/_blob/'+encodeURIComponent(p.photo.asset),box:p.photo.box}:null; };
+
+/* ---------- Foto und Vorschläge über ein Neuladen hinweg merken ---------- */
+// Auf der Website liegt das Foto nur auf diesem Handy. Damit nach einem Neuladen beim Nachfragen nichts fehlt, hebt der Browser es mit den Vorschlägen höchstens einen Tag auf.
+// Weg ist es früher, wenn ein neues Foto kommt oder wenn die Partie oder der Spieler gelöscht wird, während die Seite hier offen ist. Speichert ein Server die Fotos (WLAN, Claude), bleiben hier nur die Vorschläge.
+const KEEP=864e5, kept=new Map(); let shelf=null;
+const openShelf=()=>shelf||=new Promise((ok,no)=>{ const r=indexedDB.open('cascadia',1); r.onupgradeneeded=()=>r.result.createObjectStore('fotos',{keyPath:'id'}); r.onsuccess=()=>{ r.result.onclose=()=>{ shelf=null; }; ok(r.result); }; r.onerror=r.onblocked=()=>no(r.error); });
+async function onShelf(mode,fn){ for (let i=0;i<2;i++) try { const db=await openShelf(); return await new Promise((ok,no)=>{ const t=db.transaction('fotos',mode), q=fn(t.objectStore('fotos')); t.oncomplete=()=>ok(q?.result); t.onerror=t.onabort=()=>no(t.error); }); } catch { shelf=null; } return null; }      // ohne Ablage geht es weiter wie bisher
+async function keep(pid,blob){ const l=L(pid), p=people.get(pid); if (!p||S.games.get(p.gid)?.demo) return;
+  const rec={id:pid,shot:l.shot,at:Date.now(),box:l.flat.box,help:l.help,first:l.first,quality:l.quality,scan:l.scan?{proof:l.scan.proof,offset:l.scan.offset}:null,photo:null}; if (!await caps.assets) rec.photo=await blob.arrayBuffer(); if (l.shot===rec.shot&&people.has(pid)) await onShelf('readwrite',s=>s.put(rec)); }
+function forget(pid){ kept.delete(pid); onShelf('readwrite',s=>s.delete(pid)); }
+async function sweep(){ const now=Date.now(); for (const r of await onShelf('readonly',s=>s.getAll())||[]) if (!(Math.abs(now-r.at)<KEEP)) forget(r.id); else if (!kept.has(r.id)) kept.set(r.id,r); }
+sweep().then(()=>{ if (kept.size) window.draw?.(); }); setInterval(sweep,18e5);
+function remember(p){ const l=live.get(p.id), r=kept.get(p.id); if (!r||!p.shot||r.shot!==p.shot||l?.shot===p.shot||l?.run) return l; const k=L(p.id);
+  return Object.assign(k,{shot:r.shot,help:r.help,first:r.first,quality:r.quality,scan:r.scan,flat:r.photo?{url:URL.createObjectURL(new Blob([r.photo],{type:'image/jpeg'})),box:r.box}:null}); }
 
 /* ---------- Raster von Hand auf das Foto legen ---------- */
 function align(p){

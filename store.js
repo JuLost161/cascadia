@@ -2,6 +2,7 @@
 // Betriebsarten: am WLAN-Server auf dem Mac (lan.js), übers Internet an einem gemeinsamen Tisch (netz.js), als Claude-Seite (claude.use) oder nur in diesem Browser.
 const {ANIMALS,HABITATS,DIRS,key} = Cascadia, {NAME,PLURAL,token,land,board,photoTile,oneTile,GLOW} = Board;
 const APP_URL = 'https://claude.ai/artifact/2Mk8GqxfJcHUf2SyaReAz7';           // Adresse der Claude-Seite, für die Einladung ohne WLAN-Server
+const SITE = 'https://julost161.github.io/cascadia/';                         // öffentliche Website: öffnet verschickte Ergebnisse, auch die aus dem WLAN
 const $ = s => document.querySelector(s);
 const esc = s => String(s??'').replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
 const uid = () => Date.now().toString(36)+Math.random().toString(36).slice(2,7);
@@ -11,7 +12,7 @@ const retain = (k,v) => { try { localStorage.setItem(k,JSON.stringify(v)); retur
 const say = t => { const e=$('#say'); e.textContent=t; clearTimeout(say.t); say.t=setTimeout(()=>e.textContent='',Math.max(4800,t.length*75)); };
 
 const S = {view:'home',gid:null,tab:'cards',pid:null,games:new Map(),loaded:false,local:false,lan:null,online:true,readonly:false,
-  mode:'draw',sel:null,focus:null,only:null,ask:null,askAt:0,invite:false,step:0,auto:false,away:false,fresh:null};
+  mode:'draw',sel:null,focus:null,only:null,ask:null,askAt:0,invite:false,step:0,auto:false,away:false,fresh:null,gate:null,gateMine:null};
 const people = new Map();                 // Spieler-id -> Spieler, über alle Partien
 const live = new Map();                   // je Spieler, nur auf diesem Gerät: Foto, Raster, Fortschritt, Rückgängig
 const L = id => { if (!live.has(id)) live.set(id,{undo:[]}); return live.get(id); };
@@ -31,30 +32,31 @@ const okTiles = t => Array.isArray(t)?t.filter(x=>Number.isInteger(x?.q)&&Number
 const okPhoto = p => p&&/^[\w.-]+$/.test(p.asset||'')&&['x','y','w','h'].every(k=>Number.isFinite(p.box?.[k]))?{asset:p.asset,box:p.box}:null;
 const cleanId = v => String(v).replace(/[^\w-]/g,'').slice(0,40);
 function makeGame(m){
-  const g={id:cleanId(m.id),created:+m.created||Date.now(),updated:+m.updated||0,cards:Object.fromEntries(ANIMALS.map(a=>[a,m.cards[a]])),reveal:m.reveal??null,done:!!m.done,guest:!!m.guest,demo:!!m.demo};
+  const g={id:cleanId(m.id),created:+m.created||Date.now(),updated:+m.updated||0,cards:Object.fromEntries(ANIMALS.map(a=>[a,m.cards[a]])),reveal:m.reveal??null,gate:+m.gate||null,done:!!m.done,guest:!!m.guest,demo:!!m.demo};
   return Object.defineProperty(g,'players',{get:()=>[...people.values()].filter(p=>p.gid===g.id).sort((a,b)=>a.seat-b.seat||(a.id<b.id?-1:1))});
 }
-const makePerson = (gid,name='',more={}) => ({id:uid(),gid,name,seat:Date.now(),cones:0,tiles:[],photo:null,ready:false,from:null,updated:0,...more});
-const metaOf = g => ({id:g.id,created:g.created,updated:g.updated,cards:g.cards,reveal:g.reveal,done:g.done});
-const boardOf = p => ({id:p.id,gid:p.gid,name:p.name,seat:p.seat,from:p.from,updated:p.updated,cones:p.cones,tiles:p.tiles.map(({q,r,a,b,rot,animal,check})=>({q,r,a,b,rot,animal,check})),photo:p.photo,ready:p.ready});
+const makePerson = (gid,name='',more={}) => ({id:uid(),gid,name,seat:Date.now(),cones:0,counted:false,tiles:[],photo:null,shot:null,ready:false,from:null,updated:0,...more});      // counted: Zapfen angefasst oder „keine“ bestätigt. shot: Kennung des Fotos, aus dem die Plättchen stammen
+const metaOf = g => ({id:g.id,created:g.created,updated:g.updated,cards:g.cards,reveal:g.reveal,gate:g.gate,done:g.done});
+const boardOf = p => ({id:p.id,gid:p.gid,name:p.name,seat:p.seat,from:p.from,updated:p.updated,cones:p.cones,counted:p.counted,tiles:p.tiles.map(({q,r,a,b,rot,animal,check})=>({q,r,a,b,rot,animal,check})),photo:p.photo,shot:p.shot,ready:p.ready});
 function takeGame(m){                                    // Stand eines anderen Geräts übernehmen
   if (!okMeta(m)||dirty.has('games/'+m.id)) return;
-  const old=S.games.get(m.id), was=old?.reveal??null;
+  const old=S.games.get(m.id), was=old?.reveal??null, gate=old?.gate;
   if (!old||old.guest){ const g=makeGame({...m,guest:false}); g.stored=true; S.games.set(g.id,g); }
   else { old.stored=true; if (old.done&&!m.done) return save(old);      // ein aufgewachtes Handy macht eine fertige Partie nicht wieder auf
-    if (S.lan||(m.updated||0)>old.updated){ Object.assign(old,{updated:m.updated,cards:m.cards,reveal:m.reveal??null,done:!!m.done});   // am WLAN-Server gilt immer dessen Stand
+    if (S.lan||(m.updated||0)>old.updated){ Object.assign(old,{updated:m.updated,cards:m.cards,reveal:m.reveal??null,gate:m.gate===undefined?old.gate:+m.gate||null,done:!!m.done});   // am WLAN-Server gilt immer dessen Stand
       const own=old.own||{}; if (Object.keys(own).some(a=>m.cards[a]!==own[a])){ old.cards={...m.cards,...own}; save(old); }               // eigene Kartenwahl, die der Server noch nicht hat, gilt weiter
-      if (was!=null&&old.reveal==null&&!old.done&&S.view==='game'&&S.gid===old.id&&S.tab==='show') tell(old); } }                     // hier schon gestartet, dort noch nicht angekommen
+      if (was!=null&&old.reveal==null&&!old.done&&S.view==='game'&&S.gid===old.id&&S.tab==='show') tell(old);                       // hier schon gestartet, dort noch nicht angekommen
+      else if (gate&&gate===S.gateMine&&!old.gate&&old.reveal==null&&!old.done&&S.gid===old.id&&S.tab==='gate'){ S.gateMine=null; old.gate=gate; save(old); } } }        // Prüfseite gerade geöffnet, jemand tippte im selben Augenblick auf eine Karte: noch einmal sagen, aber nur einmal
   (m.players||[]).forEach((x,i)=>{ const id=cleanId(x.id), p=people.get(id); if (p){ p.name=p.name||String(x.name||''); } else people.set(id,makePerson(m.id,String(x.name||''),{id,seat:i})); });   // ältere Partien
   const g=S.games.get(m.id);
   if (S.loaded&&S.view==='game'&&S.gid===g.id&&g.reveal!=null&&g.reveal!==was&&!(S.away&&was!=null)){ S.tab='show'; S.step=g.reveal; S.auto=false; S.away=false; }   // die Auflösung läuft auf allen Handys mit
 }
 function takePerson(b){
   if (!b?.id||!b.gid||dirty.has('boards/'+b.id)) return; const id=cleanId(b.id), p=people.get(id), l=live.get(id), n=p||makePerson(cleanId(b.gid),'',{id,seat:0}); n.stored=true;
-  const v={gid:cleanId(b.gid),name:b.name!=null?String(b.name).slice(0,24):n.name,seat:b.seat??n.seat,from:b.from||null,updated:b.updated||0,cones:Math.max(0,Math.min(31,b.cones|0)),tiles:okTiles(b.tiles),photo:okPhoto(b.photo),ready:b.ready??(b.tiles?.length>0)};
+  const v={gid:cleanId(b.gid),name:b.name!=null?String(b.name).slice(0,24):n.name,seat:b.seat??n.seat,from:b.from||null,updated:b.updated||0,cones:Math.max(0,Math.min(31,b.cones|0)),tiles:okTiles(b.tiles),photo:okPhoto(b.photo),counted:b.counted===undefined?n.counted:!!b.counted,shot:/^\w{1,20}$/.test(b.shot||'')?String(b.shot):null,ready:b.ready??(b.tiles?.length>0)};
   if (p&&(S.lan?JSON.stringify(boardOf({...p,...v}))===JSON.stringify(boardOf(p)):v.updated<=p.updated)) return;
-  if (l?.run){ l.missed=b; for (const k of ['tiles','photo','ready']) delete v[k]; }     // hier wird gerade ein neues Foto gelesen: Name und Zapfen trotzdem übernehmen
-  else if (l&&v.photo&&v.photo.asset!==p?.photo?.asset&&v.photo.asset!==l.asset) Object.assign(l,{flat:null,photo:null,grid:null,scan:null,undo:[]});   // jemand anderes hat ein neues Foto geladen
+  if (l?.run){ l.missed=b; for (const k of ['tiles','photo','shot','ready']) delete v[k]; }     // hier wird gerade ein neues Foto gelesen: Name und Zapfen trotzdem übernehmen
+  else if (l&&(v.photo&&v.photo.asset!==p?.photo?.asset&&v.photo.asset!==l.asset||v.shot&&l.shot&&v.shot!==l.shot)) Object.assign(l,{flat:null,photo:null,grid:null,scan:null,help:null,quality:null,shot:null,first:0,align:false,error:'',undo:[]});   // jemand anderes hat ein neues Foto geladen
   people.set(id,Object.assign(n,v));
 }
 
@@ -91,6 +93,7 @@ async function boot(){
   unpack(recall('cascadia.guest',null)); const db=await caps.db;
   if (S.lan?.table) $('#net').textContent='Kein Internet. Gleich geht es gemeinsam weiter.';
   if (S.lan){ S.lan.onSaved=saved; S.lan.onStatus?.(s=>{ S.online=s==='online'; S.unsaved=!!S.lan.unsaved; draw(); }); }
+  if (S.lan?.table&&/^#r-/.test(location.hash)&&!recall('cascadia.tische',{})[S.lan.table.code]) openCode();          // verschicktes Ergebnis auf einem fremden Handy: gleich zeigen, da gibt es keinen eigenen Tisch abzuwarten
   if (!db){ S.local=true; unpack(recall('cascadia.v2',null)); for (const [k,v] of Object.entries(recall('cascadia.learn',{}))) learned.set(k,v);
     for (const g of recall('cascadia.games',[])) if (okMeta(g)&&!S.games.has(g.id)){ S.games.set(g.id,makeGame({...g,done:true})); (g.players||[]).forEach((p,i)=>takePerson({...p,gid:g.id,seat:i,updated:1})); }   // Partien aus der ersten Fassung
     S.loaded=true; arrive(); return draw(); }
@@ -98,7 +101,7 @@ async function boot(){
   const err=()=>{ clearTimeout(late); S.slow=true; S.loaded=true; arrive(); draw(); };
   const listen=(col,take,all,path)=>db.collection(col).onSnapshot(snap=>{ const ids=new Set();
     for (const d of snap.docs){ const v=copy(d.data()); if (v?.id) ids.add(cleanId(v.id)); try { take(v); } catch(e){ console.error(e); } }      // ein kaputter Eintrag hält die anderen nicht auf
-    if (!snap.metadata?.fromCache){ got[col]=1; for (const [id,o] of all) if (o.stored&&!ids.has(id)&&!dirty.has(path+id)){ all.delete(id); if (col==='games') killed.add(id); }
+    if (!snap.metadata?.fromCache){ got[col]=1; for (const [id,o] of all) if (o.stored&&!ids.has(id)&&!dirty.has(path+id)&&!S.games.get(o.gid)?.guest){ all.delete(id); if (col==='games') killed.add(id); else forget(id); }
       if (got.games&&got.boards&&!S.loaded){ clearTimeout(late); S.loaded=true; S.slow=false; arrive(); } }
     if (S.gid&&!G()) S.view='home'; draw(); },err);
   listen('games',takeGame,S.games,'games/'); listen('boards',takePerson,people,'boards/');
@@ -136,16 +139,18 @@ function again(g){                                        // feste Kennungen: Ti
   const m=/^(.*)-n(\d+)$/.exec(g.id), stem=(m?m[1]:g.id).slice(0,30); let k=2; while (taken(stem+'-n'+k)) k++;
   const id=stem+'-n'+k, n=makeGame({id,created:Math.max(Date.now(),g.created+1),cards:{...g.cards}}); S.games.set(id,n); g.players.forEach((p,i)=>{ const x=makePerson(id,p.name,{id:id+'-'+i,seat:i,from:p.id}); people.set(x.id,x); saveP(x); }); save(n); return n;   // die Partie zuletzt: Mit ihr gehen die Plätze gleich mit hinaus, sonst setzt sich ein zweites Handy doppelt dazu
 }
-function addPlayer(g,name){ const p=makePerson(g.id,name.trim().slice(0,24)); people.set(p.id,p); saveP(p); return p; }
-function removePlayer(p){ dropPhoto(p); people.delete(p.id); live.delete(p.id); const g=S.games.get(p.gid); if (g&&!g.demo) mark(g.guest?'guest':'boards/'+p.id,null); if (g?.guest) mark('guest',()=>0); }
+function addPlayer(g,name){ const p=makePerson(g.id,name.trim().slice(0,24)); people.set(p.id,p); saveP(p); if (g.gate&&g.reveal==null){ g.gate=1; save(g); } return p; }      // wer dazukommt, beendet eine offene Prüfung (1 = längst abgelaufen): Danach geht sie für alle neu auf
+function removePlayer(p){ dropPhoto(p); forget(p.id); people.delete(p.id); live.delete(p.id); const g=S.games.get(p.gid); if (g&&!g.demo) mark(g.guest?'guest':'boards/'+p.id,null); if (g?.guest) mark('guest',()=>0); }
 async function dropPhoto(p){ if (!p.photo) return; const as=await caps.assets; as?.delete(p.photo.asset)?.catch?.(()=>{}); }
-function enter(g){ const p=me(g); Object.assign(S,{view:'game',gid:g.id,focus:null,only:null,sel:null,ask:null,invite:false,mode:'draw',away:false,pid:p?.id||null,
+function enter(g){ const p=me(g); if (!g.guest&&!g.demo&&/^#r-/.test(location.hash)) try { sessionStorage.setItem('cascadia.gesehen',location.hash); } catch {}       // kam über ein verschicktes Ergebnis und spielt jetzt selbst: Neuladen führt nicht zurück in die fremde Auflösung
+  Object.assign(S,{view:'game',gid:g.id,focus:null,only:null,sel:null,ask:null,invite:false,mode:'draw',away:false,gate:null,pid:p?.id||null,
   tab:running(g)?'show':g.done||g.reveal!=null?'result':p||g.players.some(x=>x.tiles.length)?'lands':'cards'}); if (S.tab==='show') S.step=g.reveal; if (!g.demo) retain('cascadia.last',g.id); }
 const names = g => g.players.map((p,i)=>p.name.trim()||'Spieler '+(i+1));
 const nameOf = p => names(S.games.get(p.gid))[S.games.get(p.gid).players.indexOf(p)];
 const calc = g => Cascadia.game(g.cards,g.players);
 const played = g => g.players.length>0&&g.players.every(p=>p.tiles.length);
 const running = g => played(g)&&!g.done&&g.reveal!=null&&Date.now()-g.updated<36e5;   // die Auflösung läuft gerade, Neue steigen beim gleichen Schritt ein
+const checking = g => played(g)&&!g.done&&!g.guest&&g.reveal==null&&!!g.gate&&Math.abs(Date.now()-g.gate)<432e5;   // die Prüfseite vor der Auflösung ist auf allen Handys offen
 const allReady = g => played(g)&&g.players.every(p=>p.ready);
 const tell = g => { if (!g||g.demo||g.guest||S.readonly||g.done) return; g.reveal=S.step; save(g); };   // Schritt der Auflösung an alle
 
@@ -153,18 +158,20 @@ const tell = g => { if (!g||g.demo||g.guest||S.readonly||g.done) return; g.revea
 const qrCache = new Map();
 const qr = text => { if (qrCache.has(text)) return qrCache.get(text); let out; try { const q=QR.make(text), n=q.length; let d=''; for (let y=0;y<n;y++) for (let x=0;x<n;x++) if (q[y][x]) d+=`M${x} ${y}h1v1h-1z`; out=`<svg class="qr" viewBox="-3 -3 ${n+6} ${n+6}" role="img" aria-label="QR-Code"><rect x="-3" y="-3" width="${n+6}" height="${n+6}" fill="#fff"/><path d="${d}" fill="#0d2b20" shape-rendering="crispEdges"/></svg>`; } catch { return ''; } qrCache.set(text,out); return out; };
 const code = (kind,g,i) => APP_URL+'#'+Share.encode(kind,g,i);
+const resultUrl = g => (S.lan?.table?location.origin+location.pathname:SITE)+'#'+Share.encode('r',g);            // nur zum Ansehen: Die ganze Partie steckt im Link, der Tisch kommt darin nicht vor
 const joinUrl = () => S.lan?S.lan.info.urls[0]||location.origin+'/':current()?code('e',current()):APP_URL;
-let codeDone='';
+let codeDone=''; try { codeDone=sessionStorage.getItem('cascadia.gesehen')||''; } catch {}
 function openCode(){ const h=location.hash; if (h===codeDone||h.length<4) return; const c=Share.decode(h); if (!c) return; if (c.kind==='b'&&!S.loaded) return; codeDone=h; useCode(c); }
 function useCode(c){
   let g=S.games.get(c.game.id);
   if (c.kind==='b'){ if (!g) return say('Diese Partie gibt es auf diesem Gerät nicht. Öffne sie zuerst dort, wo sie angelegt wurde.');
     const nm=c.player.name.trim().toLowerCase(), p=g.players.find(p=>p.name.trim().toLowerCase()===nm)||(g.players.length<4?addPlayer(g,c.player.name):null); if (!p) return say('Es sind schon vier Spieler eingetragen.');
-    Object.assign(p,{cones:c.player.cones,tiles:c.player.tiles,photo:null,ready:true}); saveP(p); Object.assign(S,{view:'game',gid:g.id,tab:'lands',focus:null}); say(`Landschaft von ${nameOf(p)} übernommen.`); return draw(); }
+    Object.assign(p,{cones:c.player.cones,counted:true,tiles:c.player.tiles,photo:null,shot:null,ready:true}); saveP(p); Object.assign(S,{view:'game',gid:g.id,tab:'lands',focus:null}); say(`Landschaft von ${nameOf(p)} übernommen.`); return draw(); }
+  if (c.kind==='r'&&S.lan?.table&&(!g||g.guest)){ const id='schau-'+c.game.id; c={...c,game:{...c.game,id,players:c.game.players.map((p,i)=>({...p,id:id+'-'+i}))}}; g=S.games.get(id); }      // eigene Kennung: kommt nie einer echten Partie am Tisch in die Quere
   if (!g||(g.guest&&c.kind==='r')){ g=makeGame({...c.game,guest:true,updated:Date.now(),done:c.kind==='r'}); S.games.set(g.id,g); c.game.players.forEach((x,i)=>people.set(x.id,makePerson(g.id,x.name,{...x,gid:g.id,seat:i,ready:x.tiles.length>0}))); mark('guest',()=>0); }
   Object.assign(S,{view:'game',gid:g.id,focus:null,sel:null,step:0,tab:c.kind==='r'?'show':me(g)?'lands':'join'}); draw();
 }
-addEventListener('hashchange',openCode);
+addEventListener('hashchange',()=>{ codeDone=''; openCode(); });
 const script = (src,sum) => new Promise((ok,no)=>{ const e=document.createElement('script'); e.src=src; e.integrity=sum; e.crossOrigin='anonymous'; e.onload=ok; e.onerror=no; document.head.append(e); });
 async function readCode(file){                            // QR-Code vom Handy eines Mitspielers abfotografieren
   try { if (!window.jsQR) await script('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js','sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx'); const c=await Vision.load(file);

@@ -5,17 +5,20 @@ function draw(){
   let g=G(); if (S.view==='game'&&!g) S.view='home';
   if (S.view==='game'&&S.tab==='person'&&!(P()&&P().gid===g.id)) S.tab='lands';
   if (S.view==='game'&&S.tab==='show'&&!played(g)) S.tab='lands';
+  if (S.view==='game'&&S.loaded&&S.tab!=='show'&&S.gate!==g.gate&&checking(g)&&!(S.tab==='person'&&busy(P()))){ go('gate'); S.gate=g.gate; }      // jemand will auflösen: Alle sehen dieselbe Prüfseite, nur wer noch an seiner Landschaft sitzt, macht erst fertig
+  if (S.view==='game'&&S.tab==='gate'&&!checking(g)) S.tab=g.done?'result':'lands';
+  light(S.view==='game'&&(S.tab==='show'||S.tab==='gate'));
   if (S.view==='game'&&!played(g)) warmUp();
   if (S.lan?.table&&S.loaded){ const now=current()||lastDone('any'); if (now) S.lan.table.note(names(now)); }
-  $('#net').hidden=S.online||S.view!=='game'||S.tab!=='show';
+  $('#net').hidden=S.online||S.view!=='game'||S.tab!=='show'||!!g.guest;
   if (S.view==='game'&&S.tab==='show') return showStage(g);
   if (align.grab) return;                                 // jemand zieht gerade am Raster: danach neu zeichnen
   if (stage){ Reveal.unmount(); stage=null; last=''; }
   document.body.classList.toggle('fixed',S.invite);
-  const html = S.view==='home'?home():S.tab==='join'?bar(g)+joinPage(g):bar(g)+({cards:setup,lands,result}[S.tab]||(g=>personPage(g,P())))(g)+(S.invite?inviteBox():'');
+  const html = S.view==='home'?home():S.tab==='join'?bar(g)+joinPage(g):bar(g)+({cards:setup,lands,gate,result}[S.tab]||(g=>personPage(g,P())))(g)+(S.invite?inviteBox():'');
   if (html===last&&!($('#align')&&align.grid!==L(S.pid).grid)) return; last=html;
   const el=document.activeElement, at=el?.id, aim=el&&!at&&el.dataset?.act&&$('#app').contains(el)?`[data-act="${el.dataset.act}"][data-v="${CSS.escape(el.dataset.v||'')}"]`:'', win=$('#edit,.sheet')?.className, sel=el?.type==='text'?[el.selectionStart,el.selectionEnd]:null, typed=[...document.querySelectorAll('#app input[type=text]')].map(e=>[e.id,e.value]), open=[...document.querySelectorAll('#app details')].map(d=>d.open), down=$('#edit')?.scrollTop;
-  $('#app').innerHTML=html;
+  $('#app').innerHTML=html; const asked=$('[data-act=gone]')?.dataset.v; if (asked!==draw.asked){ draw.asked=asked; if (asked) S.askAt=Date.now(); else S.doneAt=Date.now(); }      // neue Nachfrage oder gerade die letzte beantwortet: Der zweite Tipp eines Doppeltipps trifft nichts, was noch niemand gesehen hat
   const page=S.view+S.gid+S.tab+(S.tab==='person'?S.pid:'');
   if (page!==shown){ scrollTo(0,0); shown=page; }
   else { for (const [id,v] of typed){ const e=id&&document.getElementById(id); if (e&&(v||id===at)) e.value=v; } document.querySelectorAll('#app details').forEach((d,i)=>{ if (open[i]) d.open=true; }); if (at){ const e=document.getElementById(at); e?.focus({preventScroll:true}); if (sel&&e?.setSelectionRange) try { e.setSelectionRange(...sel); } catch {} } else if (aim) $('#app '+aim)?.focus({preventScroll:true}); }
@@ -34,10 +37,16 @@ function showStage(g){                                    // Auflösung läuft i
 }
 function leaveStage(){ const g=G(); S.auto=false; if (!g.done&&g.reveal>=Reveal.STEPS.length-1) finish(g); S.away=!g.done; S.focus=null; S.tab='result'; S.peek=g.done; }   // wer vorher aussteigt, sieht den Sieger noch nicht
 function finish(g){ if (g.done||g.demo) return; g.done=true; g.reveal=S.step; save(g); }
+const busy = p => !!live.get(p.id)?.run||!p.ready||!!S.sel||p.tiles.some(t=>t.check);
+// Bildschirm anlassen, solange aufgelöst wird. Browser erlauben das nur über https, also auf der Website. Nach einer Viertelstunde ohne Änderung darf das Handy wieder schlafen.
+let lamp=null, wish=false, dusk=0;
+async function light(on){ wish=on; clearTimeout(dusk); if (!on){ lamp?.release?.().catch(()=>{}); lamp=null; return; } dusk=setTimeout(()=>light(false),9e5);
+  if (lamp||!navigator.wakeLock||document.visibilityState!=='visible') return; const mine=lamp={}; try { const l=await navigator.wakeLock.request('screen'); if (lamp!==mine) return void l.release().catch(()=>{}); lamp=l; l.addEventListener('release',()=>{ if (lamp===l) lamp=null; }); } catch { if (lamp===mine) lamp=null; } }
+function copyText(t){ if (navigator.clipboard) return navigator.clipboard.writeText(t); const e=document.createElement('textarea'); e.value=t; e.style.cssText='position:fixed;opacity:0'; document.body.append(e); e.select(); const ok=document.execCommand('copy'); e.remove(); return ok?Promise.resolve():Promise.reject(); }      // im WLAN (http) gibt es keine Zwischenablage-Schnittstelle
 
 /* ---------- Bedienung ---------- */
 function edit(fn){ const p=P(), l=L(p.id); l.undo.push(copy(p.tiles)); if (l.undo.length>60) l.undo.shift(); fn(p,p.tiles.find(t=>key(t.q,t.r)===S.sel)); saveP(p); }
-const go = tab => { if (S.sel) closeEdit(); Object.assign(S,{tab,sel:null,ask:null,invite:false}); };
+const go = tab => { if (S.sel) closeEdit(); if (tab==='gate') S.askAt=Date.now(); Object.assign(S,{tab,sel:null,ask:null,invite:false}); };
 function closeEdit(){ const p=P(), t=p?.tiles.find(t=>key(t.q,t.r)===S.sel); if (t&&!t.a){ p.tiles=p.tiles.filter(x=>x!==t); saveP(p); } else if (t?.hand&&t.check){ t.check=false; saveP(p); } S.sel=null; }   // versehentlich gesetztes, leeres Plättchen verschwindet wieder
 const twin = (g,name,not) => g.players.find(p=>p!==not&&p.name.trim().toLowerCase()===name.trim().toLowerCase());
 const several = v => v.split(/\s*[,;&+]\s*|\s+und\s+/i).map(x=>x.trim()).filter(Boolean);
@@ -48,6 +57,7 @@ function joinAs(name){                                    // liefert true, wenn 
   let g=G()||current(); if (S.view==='home') g=current(); const same=g&&twin(g,name); if (same){ say(`${same.name} sitzt schon am Tisch. Bist du das? Dann tippe auf den Namen. Sonst nimm bitte einen anderen.`); return false; }
   if (g&&running(g)){ enter(g); say('Die Auflösung läuft schon, du schaust zu.'); return true; }
   if (g?.players.length>=4){ say('Es sind schon vier Spieler am Tisch.'); return false; } const d=!g&&S.ask!=='other'&&lastDone('any'), old=d&&twin(d,name); if (old){ g=again(d); iAm(g,twin(g,name)); } else { g=g||newGame(); iAm(g,addPlayer(g,name)); } enter(g); if (S.tab==='lands'&&!g.players.some(p=>p.tiles.length)&&g.players.length===1) S.tab='cards'; if (S.lan?.table&&g.players.length===1) S.invite=true; return true; }      // übers Internet zuerst den Code zeigen, sonst fängt jeder für sich an
+const early = () => Date.now()-S.doneAt<600;
 const calm = () => Date.now()-S.askAt<600;                // zweimal schnell an dieselbe Stelle getippt löscht nichts
 function pickFile(id,pid){ const f=$('#'+id); f.dataset.photo=pid||''; f.value=''; f.click(); }
 const A = {
@@ -55,28 +65,33 @@ const A = {
   fresh(){ if (current()?.players.length){ if (S.ask!=='fresh') return A.ask('fresh'); if (calm()) return; } S.ask=null; const g=newGame(); enter(g); S.view='home'; },
   again(id){ const n0=S.games.size, n=again(S.games.get(id)||G()); enter(n); if (S.games.size>n0) S.tab='cards'; S.peek=false; },
   notme(){ const g=current(); mine[g.id]=''; retain('cascadia.me',mine); S.ask=null; }, cam(id){ pickFile('cam',id); }, pic(id){ pickFile('pic',id); }, codefoto(){ pickFile('codefoto'); }, table(c){ S.lan.table.go(c); }, newtable(){ S.lan.table.make(); },
+  send(){ const g=G(), url=resultUrl(g), r=calc(g), n=names(g), w=r.winners.map(i=>n[i]), top=r.players[r.winners[0]].total, text=n.length===1?`${top} Punkte bei Cascadia. Hier ist die Auflösung:`:`${list(w)} ${w.length>1?'gewinnen':'gewinnt'} mit ${top} Punkten bei Cascadia. Hier ist die Auflösung:`;
+    if (navigator.share) navigator.share({title:'Cascadia-Ergebnis',text,url}).catch(()=>{}); else copyText(url).then(()=>say('Link kopiert. Wer ihn öffnet, kann nur zuschauen.'),()=>say('Der Link ließ sich nicht kopieren.')); },
   link(v){ const url=v||joinUrl(), done=()=>say(v?'Link kopiert.':'Link kopiert. Schick ihn deinen Mitspielern.'); if (navigator.share) navigator.share({title:'Cascadia-Zähler',text:v?'Punkte zählen bei Cascadia, einfach per Foto:':'Setz dich an unseren Cascadia-Tisch:',url}).catch(()=>{}); else navigator.clipboard?.writeText(url).then(done,()=>say(url)); }, nohand(id){ L(id).hand=false; },
   iam(id){ const p=people.get(id), g=S.games.get(p.gid); iAm(g,p); enter(g); },
   demo(){ const g=makeGame({id:'demo',created:Date.now(),demo:true,done:true,cards:Object.fromEntries(ANIMALS.map(a=>[a,'A']))}); S.games.set('demo',g); people.set('demo1',makePerson('demo','Veronika',{id:'demo1',cones:2,tiles:copy(EXAMPLE),ready:true})); Object.assign(S,{view:'game',gid:'demo',tab:'result',focus:{i:0,k:'elk'},only:null,mode:'draw',pid:null}); },
   ask(id){ S.ask=id; S.askAt=Date.now(); }, unask(){ S.ask=null; }, kill(id){ if (calm()) return; const g=S.games.get(id); S.ask=null; for (const p of g.players) removePlayer(p); S.games.delete(id); killed.add(id); mark(g.guest?'guest':'games/'+id,g.guest?()=>0:null); if (S.local) mark('games/'+id,null); },
   tab(id){ go(id); if (id==='result') S.peek=S.peek||false; }, invite(){ S.invite=!S.invite; }, stay(){},
-  card(k){ const g=G(), a=k.slice(0,-1), v=k.slice(-1); g.cards[a]=v; g.own={...g.own,[a]:v}; save(g); }, allA(){ const g=G(); for (const a of ANIMALS) g.cards[a]='A'; g.own={...g.cards}; save(g); }, dice(){ const g=G(); for (const a of ANIMALS) g.cards[a]='ABCD'[Math.floor(Math.random()*4)]; g.own={...g.cards}; save(g); },
+  card(k){ if (calm()) return; const g=G(), a=k.slice(0,-1), v=k.slice(-1); g.cards[a]=v; g.own={...g.own,[a]:v}; save(g); }, allA(){ const g=G(); for (const a of ANIMALS) g.cards[a]='A'; g.own={...g.cards}; save(g); }, dice(){ const g=G(); for (const a of ANIMALS) g.cards[a]='ABCD'[Math.floor(Math.random()*4)]; g.own={...g.cards}; save(g); },
   person(id){ go('person'); S.pid=id; S.mode='draw'; }, unplayer(id){ if (calm()) return; removePlayer(people.get(id)); go('lands'); },
-  cone(v){ const p=P(); p.cones=Math.min(31,Math.max(0,p.cones+Number(v))); saveP(p); },
+  cone(v){ if (early()) return; const p=P(); p.cones=Math.min(31,Math.max(0,p.cones+Number(v))); p.counted=true; if (S.ask==='cones') S.ask=null; saveP(p); }, nocones(){ if (calm()) return; P().counted=true; A.ready(); },
   hand(id){ go('person'); S.pid=id; const l=L(id); l.hand=true; l.align=false; l.error=''; }, stop(id){ const l=L(id); l.run?.ctl.abort(); l.run=null; catchUp(id,l); },
   regrid(){ L(S.pid).align=true; L(S.pid).error=''; }, gridno(){ const l=L(S.pid); l.align=false; l.error=''; }, gridok(){ const p=P(); if (!L(p.id).grid.cells.length) return say('Tippe zuerst die Felder an, auf denen Plättchen liegen.'); reread(p); },
   claude(){ askClaude(P()); }, claudeGrid(){ const p=P(); L(p.id).align=false; job(p,(l,run,step)=>byClaude(p,l,run,step)); },
-  mode(v){ S.mode=v; }, sel(k){ const off=S.sel===k; closeEdit(); S.sel=off?null:k||null; }, more(){ L(S.pid).more=true; }, guide(){ const t=P().tiles.find(t=>t.check); L(S.pid).skip=false; S.sel=t&&!t.a?key(t.q,t.r):null; }, skip(){ L(S.pid).skip=true; },
-  take(v){ const t=P().tiles.find(t=>t.check), k=key(t.q,t.r), x=L(S.pid).alts[+v]; edit(p=>{ Object.assign(p.tiles.find(t=>key(t.q,t.r)===k),x,{check:false}); }); },
-  gone(k){ edit(p=>{ p.tiles=p.tiles.filter(t=>key(t.q,t.r)!==k); }); },
+  mode(v){ S.mode=v; }, sel(k){ const off=S.sel===k; closeEdit(); S.sel=off?null:k||null; }, more(){ L(S.pid).more=true; }, guide(){ const t=P().tiles.find(t=>t.check); L(S.pid).skip=false; S.sel=t&&!t.a?key(t.q,t.r):null; }, skip(){ L(S.pid).skip=true; }, anyway(){ L(S.pid).anyway=true; },
+  take(v){ if (calm()) return; const t=P().tiles.find(t=>t.check), k=key(t.q,t.r), x=L(S.pid).alts[+v]; edit(p=>{ Object.assign(p.tiles.find(t=>key(t.q,t.r)===k),x,{check:false}); }); },
+  gone(k){ if (calm()) return; edit(p=>{ p.tiles=p.tiles.filter(t=>key(t.q,t.r)!==k); }); },
   add(k){ closeEdit(); const [q,r]=k.split(',').map(Number); edit(p=>p.tiles.push({q,r,a:null,b:null,rot:0,animal:null,check:true,hand:true})); S.sel=k; },
   animal(v){ edit((p,t)=>{ t.animal=v||null; }); }, rot(v){ edit((p,t)=>{ t.rot=+v; }); },
   land(h){ edit((p,t)=>{ if (!t.a) t.a=t.b=h; else if (t.a===t.b){ if (t.a!==h) t.b=h; } else if (t.a===h) t.a=t.b; else if (t.b===h) t.b=t.a; else t.b=h; }); },
   del(){ edit(p=>{ p.tiles=p.tiles.filter(t=>key(t.q,t.r)!==S.sel); }); S.sel=null; },
   ok(){ const t=P().tiles.find(t=>key(t.q,t.r)===S.sel); if (!t.a||!t.b) return say('Wähle noch die Landschaft aus.'); if (t.check) edit((p,t)=>{ t.check=false; }); S.sel=null; },
   undo(){ const p=P(), l=L(p.id); if (l.undo.length){ p.tiles=l.undo.pop(); if (!p.tiles.some(t=>key(t.q,t.r)===S.sel)) S.sel=null; saveP(p); } },
-  ready(){ const p=P(), g=G(); L(p.id).error=''; p.ready=true; saveP(p); learnFrom(p); go(g.done?'result':'lands'); S.focus=null; },
-  show(){ const g=G(), on=running(g); S.step=on?g.reveal:0; S.auto=false; S.away=false; S.tab='show'; if (!on) tell(g); }, peek(){ S.peek=true; },
+  ready(){ if (early()) return; const p=P(), g=G(); if (!p.cones&&!p.counted) return A.ask('cones'); L(p.id).error=''; p.ready=true; saveP(p); learnFrom(p); go(g.done?'result':checking(g)?'gate':'lands'); S.focus=null; },
+  show(){ const g=G(); if (running(g)||g.done||g.demo||g.guest||S.readonly) return A.begin(); g.reveal=null; g.gate=S.gateMine=Date.now(); save(g); go('gate'); S.gate=g.gate; },      // jedes Mal neu: So geht die Prüfseite auch beim zweiten Anlauf wieder überall auf
+  suit(a){ go('cards'); S.askAt=Date.now(); setTimeout(()=>$('#c-'+a+'A')?.closest('.suit').scrollIntoView({block:'center'})); },
+  fix(id){ go('person'); S.pid=id; S.mode='draw'; L(id).skip=false; },
+  begin(){ const g=G(), on=running(g); if (S.tab==='gate'&&calm()) return; S.step=on?g.reveal:0; S.auto=false; S.away=false; S.tab='show'; if (!on) tell(g); }, peek(){ S.peek=true; },
   focus(v){ const [i,k]=v.split(':'); S.focus={i:+i,k}; S.only=null; if (innerWidth<900&&k!=='all') setTimeout(()=>$('#proof')?.scrollIntoView({block:'start',behavior:glide()})); }, only(v){ S.only=S.only===+v?null:+v; }
 };
 const app=$('#app');
@@ -95,11 +110,11 @@ for (const f of document.querySelectorAll('#files input')) f.addEventListener('c
   const p=people.get(f.dataset.photo); if (!p||!S.games.has(p.gid)) return say('Dieser Platz am Tisch wurde inzwischen entfernt.'); Object.assign(S,{view:'game',gid:p.gid,tab:'person',pid:p.id,sel:null,ask:null}); takePhoto(p,file); });
 function closeTop(){ if (S.invite) S.invite=false; else if (S.sel) closeEdit(); else return false; return true; }
 addEventListener('keydown',e=>{ if (e.key==='Escape'&&S.tab!=='show'&&closeTop()) draw(); });
-document.addEventListener('visibilitychange',()=>{ if (document.visibilityState==='hidden'&&S.auto){ S.auto=false; draw(); } });   // ein schlafendes Handy blättert nicht für alle weiter
+document.addEventListener('visibilitychange',()=>{ if (document.visibilityState==='hidden'&&S.auto){ S.auto=false; draw(); } else if (document.visibilityState==='visible'&&wish) light(true); });   // ein schlafendes Handy blättert nicht für alle weiter
 // Zurück-Geste des Handys: schließt Fenster und geht eine Ansicht zurück, statt die App zu verlassen
 let hash=location.hash; const alone=window===window.top;
-const depth = () => S.view==='home'?0:1+(S.tab==='person'||S.tab==='show')+!!(S.sel||S.invite);
-function up(){ if (closeTop()) return; if (S.tab==='show') leaveStage(); else if (S.tab==='person') go('lands'); else A.home(); }
+const depth = () => S.view==='home'?0:1+(S.tab==='person'||S.tab==='show'||S.tab==='gate')+2*(S.tab==='cards'&&checking(G()))+!!(S.sel||S.invite);
+function up(){ if (closeTop()) return; if (S.tab==='show') leaveStage(); else if (S.tab==='person'||S.tab==='gate') go('lands'); else if (S.tab==='cards'&&checking(G())) go('gate'); else A.home(); }
 function trail(){ if (!alone) return; for (let d=(history.state?.casc||0)+1;d<=depth();d++) try { history.pushState({casc:d},''); } catch { return; } }      // nur nach einem Tipp: Einträge ohne Zutun überspringt der Browser
 addEventListener('popstate',e=>{ if (location.hash!==hash){ hash=location.hash; return; } if (!alone) return; const to=e.state?.casc||0; if (depth()<=to) return; up(); draw(); trail(); });
 stamp?.snapshot?.(()=>({view:S.view,gid:S.gid,tab:S.tab,pid:S.pid,focus:S.focus,step:S.step,data:pack(g=>g.id===S.gid)}));
