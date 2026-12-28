@@ -377,19 +377,41 @@ function attempt(img,M,g,E,given){                        // von einem Startrast
     if (!x.beast&&x.fa[11]>.8) x.good[1]=0; }  // in der Mitte liegt etwas Fremdes, aber kein bekanntes Tier
   return {H,cells,B,R,L,list,pt,sure,fixed,worth:sum(list.map(x=>x.good[0]*x.own))*Math.exp(sure)};
 }
+// ---- Zweite, von der Farbe unabhängige Meinung: das aufgedruckte Tier. Jede Scheibe trägt denselben Aufdruck, nur gedreht. Verglichen wird das Muster aus hell und dunkel
+// (gegen die Scheibe gemessen, darum stört Schatten nicht) mit einer gemittelten Vorlage je Tier, in jeder Drehung und leicht verschoben. MOTIV: Zahlen aus test/motiv.js, 432 je Tier.
+const ABC='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const MOTIV='AAABDGIJKLNOQSUWXYXWUSPMJGEDCBBBBBBAAAAAAAAAAAAAAAACHMPQQRUZehiheaVPKGECAAAAAAAAAAAAAAAAAAAAAAAAAAAAHPSVh5_______2noy1tiTAAAAAAAAAAAAAAAAAAAAAAAAAAAIVev______________sUCAAAYw__4pLAAAAAb__bAAAAAAABWk9___rTSUQf_____XNBAA2__8sgl2_2AAAW_7_bAAAAAAMgv____TRPRRPQQU___pkTKQ_5YXbebu__AAp____AAAAAAFl____dPVUTPSPQSRWt__6ns__gXXZcf4_-o__5_fAAAAAA_____eNSUWVSNQQPUSYad_6__0gdURZads__0jbi__AAAj__gnfWTRRUUSSSPRRUXXZVW4_2fXUUYYWZXgleaaVYp_____rlAAAAAAAAAAAAABDFHJMOPRRSSRRPOLJFBAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACJORSRSXfpw12ztkYLAAAAAAAAAAAAAAAAAAAAAAANVBAAAAAAHQUZl4____-668______sAAAAAAAAVx2z03YAAU_8xtiKAAABPWg0__8ytsttvtru08_3AAAAAAA0vwwut08AAj7ywux0OAAAJUh-_6vtspot-_7219sAAAAABozspvvutw9bAi2vwtw1AAAAFc__2ttrplns5__24__xAAAS70wstxztrt4nA3xwxv5HAS569__wtqqsqorsv______xa865vrrtuzzstrvu08uvt2AAT5rt12vspnoswtsqu1_______5yxtqtwwwwuuuws1y0xxzAl0snoturtqlpvvtwqsywyu___6vuvupvMGAAAAAAAAAAAAAAAAAAAHORPJAAAAAAAAAAAAAAAAHMQTTQ_____4VAAAAAAASXafiihgedefhknqhAAAAAAAUr________________AAAAakcYbccbZYYXWUSSRSZhAAAAOp__________6________AAAzicacaXXZaaabaZXUUTYfAAANr_______2tvTTSPX4___6AA6haXYZabbcbYVWVTSVWThAA4_____lYVWVVUXXWXUWs___UA__jVZbZUUVWUTTWababYdXA____eSVaYYXYXYYXWVWYbe5wAAt5YbcYSTVTSRUYYabcZWpA___SUXYaVUVVVYbaYbVVWWd0AAPibbbVPRSSVVZaaddfXUz___TSVWWYXWVWXYXWXWVVXbXtsffbYZYTSTWZYUbdaYadZVi_-TUTXWYYXVXZZstvx048__5teMAAAAAAAAAAAAAAAAAAAAAAAAFXlw1320wushgfeehny5yaAAAAAAAAAAAAAAAAAAAAAAAAAAAKlz1xtnkiikjiiklow7wGAAAAAAAAFPYOAAAAAAAAAAAAAAA3_2tokihijilmlllkn04OAAAAFVw____vAAAAAF67WAAAAAAq-yutohdgijikklllmq0RAAASt______UAAAAd____-fAAAAX4osxtmhjkmnqoopppq1aAAV1___6_79bAHp____89__1AAAM1osvxvopoz00unklnm13UPs-t4735usuy3__8zxtst0_wAACzmnouut41__4rnigmkr_tn_sdr57842uv__741ytppvzztAdzllmtqqy__82urptxrk9__2kir3885_56_7442vtqlnwk1__yiijoji0_AAAAAAEHJLNOPQQQQQQQQQRSSTTROJDAAAAIQXcecYRGAAAADILOPPPPQUZis2-___2qfWRRSTRKAAAAb7___________pLAAHJJMTew______________lLAAAAAAAA__9iXTSWdv___AAAuAAAAA_____xjcaaaZgz___FAAAAAAAA0_8bUTQRXr__nAAXQAAAc_8kZWVUUWWWWVTSc___AAVw__4AA__jTTUUl__AAD__AAF_-fSTUVVUVWYXXVTQU7_________kAA_eTVYWYz______AA_lUPRUUXXYZZYXVVUTSw_Tw___7eg__n_bXXXXWZbebZtdAn3XUTWWXYZYYZXWVVWWXo_3Zz_hWTUd__oYYYWXYaddYVmJK_cWXWXXXYYZWYWWWXYXXZ_____ZVUUWefWYYXWbbddcdXcw';
+const NR=9, NT=48, FAR=Array.from({length:NR},(_,i)=>.04+.04*i), SLIDE=[]; for (let y=-2;y<=2;y++) for (let x=-2;x<=2;x++) SLIDE.push([x*.03,y*.03]);
+const PX=SLIDE.map(([a,b])=>{ const o=new Float32Array(NR*NT*2); for (let i=0,k=0;i<NR;i++) for (let t=0;t<NT;t++,k+=2){ const w=t/NT*2*Math.PI; o[k]=(a+FAR[i]*Math.cos(w))*S; o[k+1]=(b+FAR[i]*Math.sin(w))*S; } return o; });
+function norm(o){ let s=0, z=0, q=0; for (let k=0;k<o.length;k++){ const w=FAR[k/NT|0]; s+=o[k]*w; z+=w; } s/=z; for (let k=0;k<o.length;k++){ const v=o[k]-=s; q+=v*v*FAR[k/NT|0]; } q=Math.sqrt(q)||1; for (let k=0;k<o.length;k++) o[k]/=q; return o; }
+function views({d,w,h},c){ const m=c.m[0]+c.m[1]+c.m[2]+40; return PX.map(P=>{ const o=new Float32Array(NR*NT); for (let k=0;k<o.length;k++){ const x=clip(c.i+P[k*2],0,w-2), y=clip(c.j+P[k*2+1],0,h-2), i=x|0, j=y|0, u=x-i, v=y-j, a=(j*w+i)*3, b=a+w*3, L=(q,r)=>(d[q]+d[q+1]+d[q+2])*(1-r)+(d[q+3]+d[q+4]+d[q+5])*r;
+  o[k]=clip(Math.log((L(a,u)*(1-v)+L(b,u)*v+40)/m),-.9,.9); } return norm(o); }); }
+const PLATES=[]; for (let a=0;a<MOTIV.length;a+=NR*NT) PLATES.push(norm(Float32Array.from(MOTIV.slice(a,a+NR*NT),c=>ABC.indexOf(c)/63-.5)));
+const packMotif=T=>[...T].map(v=>ABC[Math.round(clip(v/.16+.5,0,1)*63)]).join('');
+function match(P,T,full){ let top=-2, k=12, r=0; const tryIt=(a,b)=>{ const p=P[a]; let s=0; b=(b+NT)%NT; for (let i=0;i<NR;i++){ const n=i*NT; let q=0; for (let t=0,u=b;t<NT;t++){ q+=p[n+u]*T[n+t]; if (++u===NT) u=0; } s+=q*FAR[i]; } if (s>top){ top=s; k=a; r=b; } };
+  if (full){ for (let a=0;a<25;a++) for (let b=0;b<NT;b++) tryIt(a,b); return [top,k,r]; }
+  for (let a=0;a<25;a+=a%5===4?6:2) for (let b=0;b<NT;b+=2) tryIt(a,b); for (let n=0;n<2;n++){ const [a,b]=[k,r]; for (let y=-1;y<=1;y++) for (let x=-1;x<=1;x++){ const u=a%5+x, v=(a/5|0)+y; if (u<0||v<0||u>4||v>4) continue; for (let c=-1;c<=1;c++) tryIt(v*5+u,b+c); } } return [top,k,r]; }
+const motif={NR,NT,plates:PLATES,views,match,norm,pack:packMotif,see:(B,c)=>{ const P=views(B,c); return PLATES.map(T=>match(P,T)[0]); }};
 // Beschreiben zwei Startraster dieselben Felder?
 const twin=(A,b)=>{ const f=back(b.H,A.H); return mean(b.cells.map(c=>{ const p=f(...pos(...c)), q=pos(...cellAt(...p)); return Math.hypot(p[0]-q[0],p[1]-q[1]); }))<.13; };
-function read(img,model,given){
+function read(img,model,given,spy){
   const E=given?.exact?null:edges(img), M=model; let list=given?[given]:starts(img), top=null;
   if (given&&given.cells.length<5){ const I=invert(given.H), c=new Map((given.discs||[]).map(d=>cellAt(...apply(I,[d.x,d.y]))).map(c=>[key(...c),c])); list=c.size>3?[{...given,cells:[...c.values()]}]:[]; }
   const tried=[]; for (const g of list){ if (tried.length>2||g.v<(list[0].v||0)*.62) break; if (tried.some(t=>twin(t,g))) continue; tried.push(g);
     const r=attempt(img,M,g,E,given); if (r&&(!top||r.worth>top.worth)) top=r; if (r&&r.sure>-.3&&r.worth>r.list.length*.65) break; }
-  if (!top) return null; const {H,cells,list:X,pt,L}=top, limit=M.limit||[.9,.9,.9];
+  if (!top) return null; spy?.(top.B,top.list); const {H,cells,list:X,pt,L}=top, limit=M.limit||[.9,.9,.9];
   // mehr als 23 Plättchen gibt es nicht: dann sind die schwächsten verdächtig
   const spare=X.length>23&&!top.fixed?new Set([...X].sort((a,b)=>a.own-b.own).slice(0,X.length-23)):new Set();
   const tiles=X.map(x=>{ const [i,j,rot]=SETUPS[x.best], land=x.good[0]<limit[0], beast=x.good[1]<limit[1], edge=x.own<limit[2]||spare.has(x), check=land||beast||edge;
     const alt=x.land.flatMap(([p,i])=>x.p.map((q,m)=>({i,m,p:p*q}))).sort((a,b)=>(b.i===x.best&&b.m===x.beast)-(a.i===x.best&&a.m===x.beast)||b.p-a.p).filter((v,n)=>n===0||v.p>.004).slice(0,3).map(({i,m,p})=>({a:HABITATS[SETUPS[i][0]],b:HABITATS[SETUPS[i][1]],rot:SETUPS[i][2],animal:m?ANIMALS[m-1]:null,p:+p.toFixed(3)}));
     return {q:x.c[0],r:x.c[1],a:HABITATS[i],b:HABITATS[j],rot,animal:x.beast?ANIMALS[x.beast-1]:null,check,why:!check?null:edge?'edge':land&&x.hot>.25?'glare':land&&beast?'both':land?'land':'animal',alt}; });
+  // Im Schatten wird ein Hirsch so dunkel wie ein Bär, sein Farbton bleibt aber der eines Hirschs. Ist er weniger rot als die anderen Bären dieses Fotos und klar näher an dessen Hirschen: nachfragen, Hirsch als zweiter Vorschlag.
+  const tone=(a,not)=>{ const l=X.filter(x=>x!==not&&x.d&&x.beast===a).map(x=>x.d.r.f); return l.length>1?[0,1].map(i=>median(l.map(f=>f[i]))):null; }, gapTo=(f,m)=>Math.hypot(f[0]-m[0],f[1]-m[1]);
+  X.forEach((x,i)=>{ if (x.beast!==1||!x.d) return; const t=tiles[i], f=x.d.r.f, e=tone(2), b=tone(1,x)||M.gauss[5][0]; if (!e||gapTo(e,b)<.15||f[0]>b[0]-.05||gapTo(f,e)>.65*gapTo(f,b)) return;
+    if (!t.check||t.why==='land'||t.why==='glare') t.why=t.check&&t.why!=='edge'?'both':'animal'; t.check=true; if (!t.alt.some(a=>a.animal==='elk')) { const [one,two]=t.alt, p=two?two.p/2:0; t.alt=[one,{...one,animal:'elk',p},...(two?[{...two,p}]:[])]; } });
+  // Nennt der Aufdruck klar ein anderes Tier als die Farbe, gilt der Aufdruck als Vermutung, und es wird nachgefragt.
+  if (PLATES.length) X.forEach((x,i)=>{ if (!x.beast||!x.d) return; const t=tiles[i], v=motif.see(top.B,x.d.r), a=v.indexOf(Math.max(...v)), rest=Math.max(...v.filter((_,j)=>j!==a)); x.v=v; if (a+1===x.beast||v[a]<CLEAR[0]||v[a]-rest<CLEAR[1]) return;
+    if (!t.check||t.why==='land'||t.why==='glare') t.why=t.check?'both':'animal'; t.check=true; t.animal=ANIMALS[a]; const one=t.alt[0], p=one.p/2; t.alt=[{...one,animal:t.animal,p},{...one,p}]; });
   const near=[...pt].filter(([k,p])=>p>.15&&!X.some(x=>x.k===k)).length;
   return {H,cells,tiles,offset:L.o,found:X.filter(x=>x.beast).length,quality:quality(img,top,tiles,near),proof:X.map(x=>({k:x.k,sides:x.t.f.map(f=>f&&pack(f,SIDE_RANGE)),disc:x.d?pack(x.d.r.f16,DISC_RANGE):null,trust:[x.fl,x.fa,x.own]}))};
 }
@@ -403,9 +425,10 @@ function quality(img,{H,L,B,list,pt,fixed},tiles,near){
   if (m.rand>0) h.push('angeschnitten'); if (m.hell<LIMITS.dark) h.push('dunkel'); if (m.scharf<LIMITS.blur) h.push('unscharf'); if (hot>1) h.push('spiegelung'); if (long<LIMITS.far) h.push('zu weit weg'); if (flat<LIMITS.tilt) h.push('schräg'); if (tiles.length<23||near) h.push('unvollständig');
   const open=tiles.filter(t=>t.check).length/tiles.length; return {level:open>.45||tiles.length<10?'bad':open>.2||h.some(x=>x!=='unvollständig'&&x!=='schräg')?'ok':'good',hints:h,m};
 }
+const CLEAR=[.5,.12];                                       // so gut muss der Aufdruck passen und so weit vor dem nächsten Tier liegen
 const LIMITS={dark:52,blur:.27,far:32,tilt:.55};
 // ---- Aus bestätigten Plättchen der eigenen Fotos lernen. Merkmale als kurze Zeichenkette, ein Zeichen je Wert.
-const ABC='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_', SIDE_RANGE=[...Array(5).fill([-.8,1.4]),...Array(5).fill([-1,1.3]),...Array(5).fill([-3.6,.3]),...Array(3).fill([0,1])];
+const SIDE_RANGE=[...Array(5).fill([-.8,1.4]),...Array(5).fill([-1,1.3]),...Array(5).fill([-3.6,.3]),...Array(3).fill([0,1])];
 const DISC_RANGE=[[-.8,1.4],[-1,1.3],[-3.6,.3],[0,1],[0,.6],[0,1],[0,1],[0,1],[0,1],[0,1.2],[0,1.2],...Array(5).fill([-9,6])];
 const pack=(f,R)=>f.map((v,i)=>ABC[Math.round(clip((v-R[i][0])/(R[i][1]-R[i][0]),0,1)*63)]).join(''), unpack=(s,R)=>[...s].map((c,i)=>R[i][0]+ABC.indexOf(c)/63*(R[i][1]-R[i][0]));
 function samples(result,tiles){                           // nach dem Bestätigen: je Plättchen Merkmale und richtige Antwort
@@ -430,5 +453,5 @@ function learn(model,list,weight=1){                     // angepasstes Modell; 
   const go=(nets,k,rounds)=>X[k].length>9?nets.map(net=>mix(net,tune(net,X[k],Y[k],W[k],rounds,.006))):nets; const r=Math.round(clip(2400/X[0].length,2,8));
   return {...model,side:go(model.side,0,r),disc:go(model.disc,1,r+4),learned:Math.round(n)};
 }
-root.Scan={blobs,histogram,clusters,discs,sameSize,edges,refine,align,seeds,starts,attempt,grid,CLASSES,S,flatten,probe,rounds,again,seek,nudge,core,unitAt,shrink,median,sides,MIDS,sideFeat,discFeat,tileFeat,table,rims,run,vote,light,gain,color,like,kin,look,around,joined,read,samples,learn,SIDES,SETUPS,start:img=>starts(img)[0]||null};
+root.Scan={motif,blobs,histogram,clusters,discs,sameSize,edges,refine,align,seeds,starts,attempt,grid,CLASSES,S,flatten,probe,rounds,again,seek,nudge,core,unitAt,shrink,median,sides,MIDS,sideFeat,discFeat,tileFeat,table,rims,run,vote,light,gain,color,like,kin,look,around,joined,read,samples,learn,SIDES,SETUPS,start:img=>starts(img)[0]||null};
 })(typeof window==='undefined'?globalThis:window);
