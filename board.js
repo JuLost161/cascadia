@@ -68,7 +68,7 @@ function board(tiles,o={}){
   if (o.sel&&map.has(o.sel)){ const [x,y]=xy(...o.sel.split(',').map(Number)); s+=`<polygon class="sel" points="${poly(x,y,0,6,K+1)}"/>`; }
   return `<svg class="board" viewBox="${f(x0)} ${f(y0)} ${f(w)} ${f(h)}" style="--w:${f(w)}" ${o.edit?'':`role="img" aria-label="${o.label||'Spielplan'}"`}>${s}</svg>`;
 }
-const photoTile = (photo,t) => { const [x,y]=xy(t.q,t.r), R=K+3; return `<svg class="cut" viewBox="${f(x-R)} ${f(y-R)} ${2*R} ${2*R}" role="img" aria-label="Fotoausschnitt"><clipPath id="cutc"><polygon points="${poly(x,y,0,6,K+2)}"/></clipPath><image clip-path="url(#cutc)" href="${photo.url}" x="${f(photo.box.x*K)}" y="${f(photo.box.y*K)}" width="${f(photo.box.w*K)}" height="${f(photo.box.h*K)}" preserveAspectRatio="none"/></svg>`; };
+const photoTile = (photo,t) => { const [x,y]=xy(t.q,t.r), R=K+3, id='cut-'+(photo.url.slice(-12)+'_'+t.q+'_'+t.r).replace(/[^\w-]/g,''); return `<svg class="cut" viewBox="${f(x-R)} ${f(y-R)} ${2*R} ${2*R}" role="img" aria-label="Fotoausschnitt"><clipPath id="${id}"><polygon points="${poly(x,y,0,6,K+2)}"/></clipPath><image clip-path="url(#${id})" href="${photo.url}" x="${f(photo.box.x*K)}" y="${f(photo.box.y*K)}" width="${f(photo.box.w*K)}" height="${f(photo.box.h*K)}" preserveAspectRatio="none"/></svg>`; };
 const oneTile = t => `<svg class="cut" viewBox="-53 -53 106 106" aria-hidden="true">${tileArt(t,0,0)}</svg>`;
 // Bühne der Auflösung: schlafende Landschaft, in der die Verbindungen einer Wertung nacheinander aufleuchten
 const GLOW = {bear:'#f0ae7c',elk:'#ffe28a',salmon:'#ff6a9d',hawk:'#74d3ff',fox:'#ffa04a',M:'#e6edf7',F:'#63d680',P:'#ffd644',W:'#cdf36d',R:'#55b8ff'};

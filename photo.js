@@ -25,10 +25,10 @@ async function job(p,fn){                                 // ein Leseauftrag je 
   finally { if (l.run===run){ l.run=null; catchUp(p.id,l); draw(); } }
 }
 const takePhoto = (p,file) => job(p,async(l,run,step)=>{
-  l.align=false; l.grid=null; l.scan=null; const photo=await Vision.load(file); if (l.run!==run) return; l.photo=photo;
+  l.align=false; l.grid=null; const photo=await Vision.load(file); if (l.run!==run) return; l.photo=photo;
   if (l.shown) URL.revokeObjectURL(l.shown); l.shown=URL.createObjectURL(file); draw();
   const {img,f}=small(photo), r=await scan(img); if (l.run!==run) return;
-  if (r&&r.tiles.length>=8){ l.scan=r; l.grid={H:zoom(r.H,1/f),cells:r.cells}; return accept(p,run,r.tiles,r.quality); }
+  if (r&&r.tiles.length>=8){ l.grid={H:zoom(r.H,1/f),cells:r.cells}; return accept(p,run,r.tiles,r); }
   if (sampleOk) return byClaude(p,l,run,step);
   l.grid=Vision.defaultGrid(photo.width,photo.height); l.align=true; l.error='Die Plättchen waren auf diesem Foto nicht zu finden. Mach am besten ein neues, gerade von oben. Oder leg die Sechsecke selbst auf.';
 });
@@ -39,16 +39,16 @@ async function byClaude(p,l,run,step){                    // Ausweichweg, wenn d
   l.grid=grid; step('Tiere und Landschaften werden gelesen',2,true);
   const tiles=await Vision.read(sample,l.photo,grid.H,grid.cells,run.ctl.signal); await accept(p,run,tiles);
 }
-async function accept(p,run,tiles,quality){
+async function accept(p,run,tiles,read){                  // read: die Lesung zu genau diesem Foto. Erst hier löst sie die alte ab, zusammen mit Plättchen und Bild: Wer vorher abbricht, behält alles Alte
   const l=L(p.id); if (l.run!==run) return; if (!tiles.length) throw {code:'none'};
   const flat=await Vision.flat(l.photo,l.grid.H,tiles.map(t=>[t.q,t.r])); if (l.run!==run) return;
-  const now=people.get(p.id); if (!now) return; l.missed=null; l.undo=[]; l.align=false; l.hand=false; l.quality=quality||null; l.anyway=false; l.first=tiles.filter(t=>t.check).length; l.help=Object.fromEntries(tiles.filter(t=>t.check).map(t=>[key(t.q,t.r),{why:t.why,alt:t.alt}]));
+  const now=people.get(p.id); if (!now) return; l.missed=null; l.undo=[]; l.align=false; l.hand=false; l.quality=read?.quality||null; l.scan=read||null; l.anyway=false; l.first=tiles.filter(t=>t.check).length; l.help=Object.fromEntries(tiles.filter(t=>t.check).map(t=>[key(t.q,t.r),{why:t.why,alt:t.alt}]));
   l.shot=now.shot=uid(); now.tiles=tiles; now.ready=false; l.flat={url:URL.createObjectURL(flat.blob),box:flat.box}; if (S.pid===p.id){ S.sel=null; S.mode='draw'; S.fresh=p.id; setTimeout(()=>{ S.fresh=null; },2500); if (!tiles.some(t=>t.check)) l.look=true; }
   saveP(now); store(now.id,flat); keep(now.id,flat.blob);
 }
 const reread = p => job(p,async(l,run)=>{                 // nach dem Anpassen des Rasters
   const {img,f}=small(l.photo), known=l.grid.cells.length>=5?l.grid.cells:null, H=zoom(l.grid.H,f), same=Scan.sameSize(Scan.discs(img));
-  const r=await scan(img,{H,cells:known||[[0,0]],discs:same?.inl||[],exact:true}); if (l.run!==run) return; l.scan=r; await accept(p,run,r.tiles,r.quality);
+  const r=await scan(img,{H,cells:known||[[0,0]],discs:same?.inl||[],exact:true}); if (l.run!==run) return; await accept(p,run,r.tiles,r);
 });
 const askClaude = p => job(p,async(l,run,step)=>{         // nur die unsicheren Plättchen nachlesen lassen
   step('Claude sieht sich die unsicheren Plättchen an',2,true); const open=p.tiles.filter(t=>t.check), got=await Vision.read(await caps.sample,l.photo,l.grid.H,open.map(t=>[t.q,t.r]),run.ctl.signal,true); if (l.run!==run) return;
@@ -59,10 +59,11 @@ async function store(pid,flat){                           // entzerrtes Foto dau
   try { const a=await as.upload(flat.blob), p=people.get(pid); if (!p) return as.delete(a.id)?.catch?.(()=>{}); const old=p.photo?.asset; l.asset=a.id; p.photo={asset:a.id,box:flat.box}; saveP(p); if (old) as.delete(old)?.catch?.(()=>{}); }
   catch { say('Das Foto konnte nicht gespeichert werden. Der gelesene Plan ist gesichert.'); }
 }
-function learnFrom(p){                                    // bestätigte Landschaft als Farbprobe merken
-  const l=live.get(p.id); if (!l?.scan||!Scan.samples||p.tiles.some(t=>t.check)) return;
-  try { const samples=Scan.samples(l.scan,p.tiles); if (!samples?.length) return; const doc={id:p.id,created:Date.now(),samples}; learned.set(p.id,doc); model.cache=null; if (!S.games.get(p.gid)?.guest&&!S.readonly) mark('learn/'+p.id,()=>doc); } catch(e){ console.error(e); }
+function learnFrom(p){                                    // bestätigte Landschaft als Farbprobe merken. Wird sie später berichtigt, auch auf einem anderen Handy, ersetzt die neue Fassung die alte
+  const l=remember(p); if (!l?.scan||!l.shot||l.shot!==p.shot||l.run||p.tiles.some(t=>t.check)) return;
+  try { const samples=Scan.samples(l.scan,p.tiles), old=learned.get(p.id); if (!samples?.length||JSON.stringify(samples)===JSON.stringify(old?.samples)) return; const doc={id:p.id,created:old?.created||Date.now(),v:VERSION.slice(3),samples}; learned.set(p.id,doc); model.cache=null; if (!S.games.get(p.gid)?.guest&&!S.readonly) mark('learn/'+p.id,()=>doc); } catch(e){ console.error(e); }
 }
+function learnLater(p){ if (!p.ready||!(live.get(p.id)?.scan||kept.has(p.id))) return; clearTimeout(learnLater[p.id]); learnLater[p.id]=setTimeout(()=>{ const x=people.get(p.id); if (x?.ready) learnFrom(x); },1500); }
 const photoOf = p => { const l=remember(p); if (l?.flat) return {url:l.flat.url,box:l.flat.box}; return p.photo&&(!S.lan||S.lan.assets)?{url:S.lan?S.lan.assets.url(p.photo.asset):'/_blob/'+encodeURIComponent(p.photo.asset),box:p.photo.box}:null; };
 
 /* ---------- Foto und Vorschläge über ein Neuladen hinweg merken ---------- */

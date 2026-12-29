@@ -57,14 +57,14 @@ function takePerson(b){
   if (p&&(S.lan?JSON.stringify(boardOf({...p,...v}))===JSON.stringify(boardOf(p)):v.updated<=p.updated)) return;
   if (l?.run){ l.missed=b; for (const k of ['tiles','photo','shot','ready']) delete v[k]; }     // hier wird gerade ein neues Foto gelesen: Name und Zapfen trotzdem übernehmen
   else if (l&&(v.photo&&v.photo.asset!==p?.photo?.asset&&v.photo.asset!==l.asset||v.shot&&l.shot&&v.shot!==l.shot)) Object.assign(l,{flat:null,photo:null,grid:null,scan:null,help:null,quality:null,shot:null,first:0,align:false,error:'',undo:[]});   // jemand anderes hat ein neues Foto geladen
-  people.set(id,Object.assign(n,v));
+  people.set(id,Object.assign(n,v)); window.learnLater?.(n);
 }
 
 /* ---------- Schreiben ---------- */
 const dirty = new Map(); let writing=false;
 const mark = (path,make) => { dirty.set(path,make); clearTimeout(mark.t); if (S.lan&&path.startsWith('games/')) flush(); else mark.t=setTimeout(flush,250); };
 function save(g=G()){ if (!g||g.demo) return; g.updated=Math.max(Date.now(),g.updated+1); mark(g.guest?'guest':'games/'+g.id,()=>metaOf(g)); }
-function saveP(p=P()){ const g=p&&S.games.get(p.gid); if (!g||g.demo) return; p.updated=Math.max(Date.now(),p.updated+1); mark(g.guest?'guest':'boards/'+p.id,()=>boardOf(p)); }
+function saveP(p=P()){ const g=p&&S.games.get(p.gid); if (!g||g.demo) return; p.updated=Math.max(Date.now(),p.updated+1); learnLater(p); mark(g.guest?'guest':'boards/'+p.id,()=>boardOf(p)); }
 const pack = test => { const gs=[...S.games.values()].filter(g=>!g.demo&&test(g)), ids=new Set(gs.map(g=>g.id)); return {games:gs.map(g=>({...metaOf(g),guest:g.guest})),people:[...people.values()].filter(p=>ids.has(p.gid)).map(boardOf)}; };
 function catchUp(id,l){ const b=l.missed, p=people.get(id); l.missed=null; if (b&&p){ p.updated=0; takePerson(b); } }              // Lesen abgebrochen: nachholen, was andere inzwischen eingetragen haben
 const unpack = d => { for (const m of d?.games||[]) if (okMeta(m)&&!S.games.has(m.id)) S.games.set(m.id,makeGame(m)); for (const b of d?.people||[]) takePerson(b); };
@@ -94,7 +94,7 @@ async function boot(){
   if (S.lan?.table) $('#net').textContent='Kein Internet. Gleich geht es gemeinsam weiter.';
   if (S.lan){ S.lan.onSaved=saved; S.lan.onStatus?.(s=>{ S.online=s==='online'; S.unsaved=!!S.lan.unsaved; draw(); }); }
   if (S.lan?.table&&/^#r-/.test(location.hash)&&!recall('cascadia.tische',{})[S.lan.table.code]) openCode();          // verschicktes Ergebnis auf einem fremden Handy: gleich zeigen, da gibt es keinen eigenen Tisch abzuwarten
-  if (!db){ S.local=true; unpack(recall('cascadia.v2',null)); for (const [k,v] of Object.entries(recall('cascadia.learn',{}))) learned.set(k,v);
+  if (!db){ S.local=true; unpack(recall('cascadia.v2',null)); for (const [k,v] of Object.entries(recall('cascadia.learn',{}))) if (Array.isArray(v?.samples)) learned.set(k,v);
     for (const g of recall('cascadia.games',[])) if (okMeta(g)&&!S.games.has(g.id)){ S.games.set(g.id,makeGame({...g,done:true})); (g.players||[]).forEach((p,i)=>takePerson({...p,gid:g.id,seat:i,updated:1})); }   // Partien aus der ersten Fassung
     S.loaded=true; arrive(); return draw(); }
   const late=setTimeout(()=>{ if (!S.loaded){ S.slow=true; arrive(); draw(); } },9000), got={games:0,boards:0};
@@ -105,7 +105,7 @@ async function boot(){
       if (got.games&&got.boards&&!S.loaded){ clearTimeout(late); S.loaded=true; S.slow=false; arrive(); } }
     if (S.gid&&!G()) S.view='home'; draw(); },err);
   listen('games',takeGame,S.games,'games/'); listen('boards',takePerson,people,'boards/');
-  db.collection('learn').onSnapshot(snap=>{ learned.clear(); for (const d of snap.docs) learned.set(d.id||d.data().id,d.data()); model.cache=null; },()=>{});
+  db.collection('learn').onSnapshot(snap=>{ learned.clear(); for (const d of snap.docs) if (Array.isArray(d.data()?.samples)) learned.set(d.id||d.data().id,d.data()); model.cache=null; },()=>{});
 }
 function arrive(){                                        // beim ersten Laden dort weitermachen, wo dieses Handy hingehört
   openCode(); if (S.view!=='home') return; const g=current(), p=g&&me(g);

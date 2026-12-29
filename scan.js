@@ -357,6 +357,11 @@ function assign(R,L){
 }
 const clip=(v,a,b)=>Math.min(b,Math.max(a,v)), odds=p=>Math.log(clip(p,.002,.998)/(1-clip(p,.002,.998)));
 const blown=(p,n)=>p[n*3]>250&&p[n*3+1]>250||p[n*3+1]>250&&p[n*3+2]>250||p[n*3]+p[n*3+1]+p[n*3+2]>735;
+// Das am Tisch gelernte Modell wird sich leicht zu sicher. Darum sagt das mitgelieferte Grundmodell zu jeder Landschaft auch noch, was es liest und wie sicher es ist: Zweifelt eins von beiden, wird nachgefragt.
+function second(M,list){
+  const all=list.map(x=>{ const l=x.t.f.map(f=>f&&vote(M.base,f)), v=SIDES.map(s=>{ let a=0; for (let e=0;e<6;e++) if (l[e]) a+=l[e][s[e]]; return a; }), top=Math.max(...v), best=v.indexOf(top); return {x,v,top,best,per:top/(x.t.n||1)}; }), sure=mean(all.map(a=>a.per));
+  for (const {x,v,top,best,per} of all){ const first=1/sum(v.map(a=>Math.exp((a-top)*.6))); x.old={best,good:M.land?Math.exp(vote(M.land,[clip(top-Math.max(...v.filter((_,i)=>i!==best)),0,14),per,x.fl[2],x.fl[3],first,x.hot,sure])[1]):first}; }
+}
 function attempt(img,M,g,E,given){                        // von einem Startraster aus Feld für Feld wachsen, Raster nachziehen, lesen
   let H=g.H, cells=g.cells.map(c=>[...c]), B, R, T, L, pt=new Map(), old=null; const fixed=given?.exact, known=fixed&&given.cells.length>4;
   for (let round=0;round<6;round++){
@@ -375,6 +380,7 @@ function attempt(img,M,g,E,given){                        // von einem Startrast
     return {c:t.c,k,best,land,p,beast,d,own,hot,t,cut:edge(t.c),fl:[clip(gap,0,14),top/(t.n||1),t.n/6,odds(own),land[0][0],hot,sure],fa:[beast?1:0,odds(p[beast]),odds(raw[beast]),d?d.d:0,round?round.v:0,round?round.fill:0,round?Math.min(1,round.rim[0]):0,odds(own),hot,sure,...core(B,t.c)]}; });
   for (const x of list){ x.good=[M.land,M.beast].map((n,i)=>n?Math.exp(vote(n,i?x.fa:x.fl)[1]):i?x.p[x.beast]:x.land[0][0]);
     if (!x.beast&&x.fa[11]>.8) x.good[1]=0; }  // in der Mitte liegt etwas Fremdes, aber kein bekanntes Tier
+  if (M.base) second(M,list);
   return {H,cells,B,R,L,list,pt,sure,fixed,worth:sum(list.map(x=>x.good[0]*x.own))*Math.exp(sure)};
 }
 // ---- Zweite, von der Farbe unabhängige Meinung: das aufgedruckte Tier. Jede Scheibe trägt denselben Aufdruck, nur gedreht. Verglichen wird das Muster aus hell und dunkel
@@ -402,18 +408,19 @@ function read(img,model,given,spy){
   if (!top) return null; spy?.(top.B,top.list); const {H,cells,list:X,pt,L}=top, limit=M.limit||[.9,.9,.9];
   // mehr als 23 Plättchen gibt es nicht: dann sind die schwächsten verdächtig
   const spare=X.length>23&&!top.fixed?new Set([...X].sort((a,b)=>a.own-b.own).slice(0,X.length-23)):new Set();
-  const tiles=X.map(x=>{ const [i,j,rot]=SETUPS[x.best], land=x.good[0]<limit[0], beast=x.good[1]<limit[1], edge=x.own<limit[2]||spare.has(x), check=land||beast||edge;
+  const tiles=X.map(x=>{ const [i,j,rot]=SETUPS[x.best], land=x.good[0]<limit[0]||!!x.old&&(x.old.best!==x.best||x.old.good<LEARN.check), beast=x.good[1]<limit[1], edge=x.own<limit[2]||spare.has(x), check=land||beast||edge;
     const alt=x.land.flatMap(([p,i])=>x.p.map((q,m)=>({i,m,p:p*q}))).sort((a,b)=>(b.i===x.best&&b.m===x.beast)-(a.i===x.best&&a.m===x.beast)||b.p-a.p).filter((v,n)=>n===0||v.p>.004).slice(0,3).map(({i,m,p})=>({a:HABITATS[SETUPS[i][0]],b:HABITATS[SETUPS[i][1]],rot:SETUPS[i][2],animal:m?ANIMALS[m-1]:null,p:+p.toFixed(3)}));
     return {q:x.c[0],r:x.c[1],a:HABITATS[i],b:HABITATS[j],rot,animal:x.beast?ANIMALS[x.beast-1]:null,check,why:!check?null:edge?'edge':land&&x.hot>.25?'glare':land&&beast?'both':land?'land':'animal',alt}; });
   // Im Schatten wird ein Hirsch so dunkel wie ein Bär, sein Farbton bleibt aber der eines Hirschs. Ist er weniger rot als die anderen Bären dieses Fotos und klar näher an dessen Hirschen: nachfragen, Hirsch als zweiter Vorschlag.
   const tone=(a,not)=>{ const l=X.filter(x=>x!==not&&x.d&&x.beast===a).map(x=>x.d.r.f); return l.length>1?[0,1].map(i=>median(l.map(f=>f[i]))):null; }, gapTo=(f,m)=>Math.hypot(f[0]-m[0],f[1]-m[1]);
   X.forEach((x,i)=>{ if (x.beast!==1||!x.d) return; const t=tiles[i], f=x.d.r.f, e=tone(2), b=tone(1,x)||M.gauss[5][0]; if (!e||gapTo(e,b)<.15||f[0]>b[0]-.05||gapTo(f,e)>.65*gapTo(f,b)) return;
     if (!t.check||t.why==='land'||t.why==='glare') t.why=t.check&&t.why!=='edge'?'both':'animal'; t.check=true; if (!t.alt.some(a=>a.animal==='elk')) { const [one,two]=t.alt, p=two?two.p/2:0; t.alt=[one,{...one,animal:'elk',p},...(two?[{...two,p}]:[])]; } });
-  // Nennt der Aufdruck klar ein anderes Tier als die Farbe, gilt der Aufdruck als Vermutung, und es wird nachgefragt.
-  if (PLATES.length) X.forEach((x,i)=>{ if (!x.beast||!x.d) return; const t=tiles[i], v=motif.see(top.B,x.d.r), a=v.indexOf(Math.max(...v)), rest=Math.max(...v.filter((_,j)=>j!==a)); x.v=v; if (a+1===x.beast||v[a]<CLEAR[0]||v[a]-rest<CLEAR[1]) return;
+  // Nennt der Aufdruck klar dasselbe Tier wie die Farbe, sind sich zwei unabhängige Zeugen einig: Nach dem Tier fragt dann niemand. Nennt er klar ein anderes, gilt der Aufdruck als Vermutung, und es wird nachgefragt.
+  if (PLATES.length) X.forEach((x,i)=>{ if (!x.beast||!x.d) return; const t=tiles[i], v=motif.see(top.B,x.d.r), a=v.indexOf(Math.max(...v)), rest=Math.max(...v.filter((_,j)=>j!==a)); x.v=v; if (v[a]<CLEAR[0]||v[a]-rest<CLEAR[1]) return;
+    if (a+1===x.beast){ if (t.why==='animal'){ t.check=false; t.why=null; } else if (t.why==='both') t.why=x.hot>.25?'glare':'land'; return; }
     if (!t.check||t.why==='land'||t.why==='glare') t.why=t.check?'both':'animal'; t.check=true; t.animal=ANIMALS[a]; const one=t.alt[0], p=one.p/2; t.alt=[{...one,animal:t.animal,p},{...one,p}]; });
   const near=[...pt].filter(([k,p])=>p>.15&&!X.some(x=>x.k===k)).length;
-  return {H,cells,tiles,offset:L.o,found:X.filter(x=>x.beast).length,quality:quality(img,top,tiles,near),proof:X.map(x=>({k:x.k,sides:x.t.f.map(f=>f&&pack(f,SIDE_RANGE)),disc:x.d?pack(x.d.r.f16,DISC_RANGE):null,trust:[x.fl,x.fa,x.own]}))};
+  return {H,cells,tiles,offset:L.o,found:X.filter(x=>x.beast).length,quality:quality(img,top,tiles,near),proof:X.map((x,i)=>({k:x.k,sides:x.t.f.map(f=>f&&pack(f,SIDE_RANGE)),disc:x.d?pack(x.d.r.f16,DISC_RANGE):null,trust:[x.fl,x.fa,x.own],tip:tag(tiles[i]),ask:tiles[i].check,sure:x.good.slice(0,2).map(v=>clip(Math.round(v*100),0,100)),art:x.v?print(x.v):null}))};
 }
 // ---- Wie gut ist das Foto? Billige Messungen auf den gefundenen Feldern
 function quality(img,{H,L,B,list,pt,fixed},tiles,near){
@@ -431,9 +438,14 @@ const LIMITS={dark:52,blur:.27,far:32,tilt:.55};
 const SIDE_RANGE=[...Array(5).fill([-.8,1.4]),...Array(5).fill([-1,1.3]),...Array(5).fill([-3.6,.3]),...Array(3).fill([0,1])];
 const DISC_RANGE=[[-.8,1.4],[-1,1.3],[-3.6,.3],[0,1],[0,.6],[0,1],[0,1],[0,1],[0,1],[0,1.2],[0,1.2],...Array(5).fill([-9,6])];
 const pack=(f,R)=>f.map((v,i)=>ABC[Math.round(clip((v-R[i][0])/(R[i][1]-R[i][0]),0,1)*63)]).join(''), unpack=(s,R)=>[...s].map((c,i)=>R[i][0]+ABC.indexOf(c)/63*(R[i][1]-R[i][0]));
+// tip: was die App zuerst gelesen hatte, als Kürzel: Landschaft an den sechs Kanten und Tier (0 = keins). log hält es für das Fehlertagebuch fest:
+// Tipp, ob gefragt wurde, wie sicher Landschaft und Tier waren, und welches Tier der Aufdruck nennt (Nummer, Ähnlichkeit, Vorsprung), alles in Prozent.
+const tag=t=>[0,1,2,3,4,5].map(d=>Cascadia.edge(t,d)).join('')+(1+ANIMALS.indexOf(t.animal)), print=v=>{ const a=v.indexOf(Math.max(...v)); return [a+1,Math.round(v[a]*100),Math.round((v[a]-Math.max(...v.filter((_,i)=>i!==a)))*100)]; };
+const LOG=/^([MFPWR]{6})([0-5]):([01]):(\d{1,3}):(\d{1,3})(?::([1-5]):(-?\d{1,3}):(\d{1,3}))?$/, readLog=s=>{ const m=typeof s==='string'&&LOG.exec(s); return m?{edges:m[1],animal:+m[2],ask:m[3]==='1',sure:[+m[4],+m[5]],art:m[6]?[+m[6],+m[7],+m[8]]:null}:null; };
+const plainPrint=a=>!!a&&a[1]>=CLEAR[0]*100&&a[2]>=CLEAR[1]*100;      // der Aufdruck war deutlich
 function samples(result,tiles){                           // nach dem Bestätigen: je Plättchen Merkmale und richtige Antwort
   const by=new Map((result?.proof||[]).map(p=>[p.k,p])), o=(result?.offset||[]).slice(0,3).map(v=>+v.toFixed(2));
-  return tiles.flatMap(t=>{ const p=by.get(key(t.q,t.r)); return p&&t.a?[{sides:p.sides,disc:p.disc,edges:[0,1,2,3,4,5].map(d=>Cascadia.edge(t,d)).join(''),animal:t.animal||null,offset:o}]:[]; });
+  return tiles.flatMap(t=>{ const p=by.get(key(t.q,t.r)); return p&&t.a?[{sides:p.sides,disc:p.disc,edges:[0,1,2,3,4,5].map(d=>Cascadia.edge(t,d)).join(''),animal:t.animal||null,offset:o,...(p.tip?{log:[p.tip,+!!p.ask,...p.sure,...(p.art||[])].join(':')}:{})}]:[]; });
 }
 function tune(net,X,Y,W,rounds,rate){                    // wenige kleine Schritte, die das Netz nie weit von der Grundfassung wegziehen
   const {n,h,c,mu,sd}=net, a=Float64Array.from(net.a), b=Float64Array.from(net.b), y=new Float64Array(h+1), o=new Float64Array(c), dy=new Float64Array(h); y[h]=1; let seed=17;
@@ -444,14 +456,20 @@ function tune(net,X,Y,W,rounds,rate){                    // wenige kleine Schrit
     for (let i=0;i<a.length;i++) a[i]+=.15*(net.a[i]-a[i]); for (let i=0;i<b.length;i++) b[i]+=.15*(net.b[i]-b[i]); }
   return {...net,a:[...a],b:[...b]};
 }
+// Was das Lernen am Tisch bewegen darf, gemessen an Fotos derselben und fremder Runden (test/vergleich.js): Der volle Schritt machte die App zu selbstsicher, der halbe trifft am besten.
+// Berichtigungen wiegen mehr als bloß Bestätigtes. Beim Tier entscheidet der Aufdruck, ob die Berichtigung stimmen kann: Widerspricht er klar, war es ein Vertipper und zählt nicht.
+const SIDE_TEXT=/^[\w-]{18}$/, DISC_TEXT=/^[\w-]{16}$/;      // was von anderen Handys kommt, wird nach Inhalt geprüft: Ein einziger kaputter Wert verdürbe sonst das ganze Netz
+const LEARN={check:.92,step:.5,land:.35,beast:2};
 function learn(model,list,weight=1){                     // angepasstes Modell; Ausreißer (Vertipper, falsch gelegtes Raster) zählen kaum
   const X=[[],[]], Y=[[],[]], W=[[],[]], trust=(nets,x,y)=>clip(1.5+vote(nets,x)[y]/5,0,1);
-  for (const s of list||[]){ if (!/^[MFPWR]{6}$/.test(s?.edges||'')||!Array.isArray(s.sides)) continue; const f=s.sides.map(v=>typeof v==='string'&&v.length===18?unpack(v,SIDE_RANGE):null), y=[...s.edges].map(c=>HABITATS.indexOf(c)), w=f.map((x,e)=>x?trust(model.side,x,y[e]):0), all=mean(w.filter((_,e)=>f[e]));
+  for (const s of list||[]){ if (!/^[MFPWR]{6}$/.test(s?.edges||'')||!Array.isArray(s.sides)) continue; const log=readLog(s.log), fixed=!!log&&log.edges!==s.edges, f=s.sides.slice(0,6).map(v=>typeof v==='string'&&SIDE_TEXT.test(v)?unpack(v,SIDE_RANGE):null), y=[...s.edges].map(c=>HABITATS.indexOf(c));
+    const w=f.map((x,e)=>x?Math.max(trust(model.side,x,y[e]),fixed?LEARN.land:0):0), all=mean(w.filter((_,e)=>f[e]));
     if (all>.25) f.forEach((x,e)=>{ if (x){ X[0].push(x); Y[0].push(y[e]); W[0].push(w[e]*all); } });
-    if (typeof s.disc==='string'&&s.disc.length===16){ const x=unpack(s.disc,DISC_RANGE), y=s.animal?1+ANIMALS.indexOf(s.animal):0; if (y>=0&&(s.animal||x[3]<2)){ X[1].push(x); Y[1].push(y); W[1].push(trust(model.disc,x,y)); } } }
-  const n=X[0].length/6, much=clip(weight,0,1)*n/(n+8), mix=(old,neu)=>({...old,a:old.a.map((v,i)=>v+much*(neu.a[i]-v)),b:old.b.map((v,i)=>v+much*(neu.b[i]-v))}); if (n<4) return model;
+    if (typeof s.disc==='string'&&DISC_TEXT.test(s.disc)){ const x=unpack(s.disc,DISC_RANGE), y=s.animal?1+ANIMALS.indexOf(s.animal):0; if (!(y>0||y===0&&!s.animal&&x[3]<2)) continue;
+      const sure=trust(model.disc,x,y), w=plainPrint(log?.art)?log.art[0]!==y?0:sure<1||log.animal!==y?LEARN.beast:1:sure; if (w>0){ X[1].push(x); Y[1].push(y); W[1].push(w); } } }
+  const n=X[0].length/6, much=clip(weight,0,1)*LEARN.step*n/(n+8), mix=(old,neu)=>({...old,a:old.a.map((v,i)=>v+much*(neu.a[i]-v)),b:old.b.map((v,i)=>v+much*(neu.b[i]-v))}); if (n<4) return model;
   const go=(nets,k,rounds)=>X[k].length>9?nets.map(net=>mix(net,tune(net,X[k],Y[k],W[k],rounds,.006))):nets; const r=Math.round(clip(2400/X[0].length,2,8));
-  return {...model,side:go(model.side,0,r),disc:go(model.disc,1,r+4),learned:Math.round(n)};
+  return {...model,base:model.base||model.side,side:go(model.side,0,r),disc:go(model.disc,1,r+4),learned:Math.round(n)};
 }
-root.Scan={motif,blobs,histogram,clusters,discs,sameSize,edges,refine,align,seeds,starts,attempt,grid,CLASSES,S,flatten,probe,rounds,again,seek,nudge,core,unitAt,shrink,median,sides,MIDS,sideFeat,discFeat,tileFeat,table,rims,run,vote,light,gain,color,like,kin,look,around,joined,read,samples,learn,SIDES,SETUPS,start:img=>starts(img)[0]||null};
+root.Scan={LEARN,tag,readLog,open:(s,k)=>unpack(s,k==='disc'?DISC_RANGE:SIDE_RANGE),motif,blobs,histogram,clusters,discs,sameSize,edges,refine,align,seeds,starts,attempt,grid,CLASSES,S,flatten,probe,rounds,again,seek,nudge,core,unitAt,shrink,median,sides,MIDS,sideFeat,discFeat,tileFeat,table,rims,run,vote,light,gain,color,like,kin,look,around,joined,read,samples,learn,SIDES,SETUPS,start:img=>starts(img)[0]||null};
 })(typeof window==='undefined'?globalThis:window);
