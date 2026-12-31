@@ -22,6 +22,7 @@ async function probe(){
 const server=()=>({ store:'cascadia.lan.queue', silent:35000,
   send:(p,w,quick)=>call(w.json===null?'DELETE':'PUT','/api/doc/'+p,{body:w.json===null?undefined:w.json,headers:{'content-type':'application/json','x-cascadia-client':w.by,...(w.on?{'x-cascadia-base':w.on}:{}),...(w.late?{'x-cascadia-age':String(Date.now()-w.made)}:{})},quick}),
   stream(me,on){ const s=new EventSource('/api/live?c='+me); for (const n of ['all','set','del','ping']) s.addEventListener(n,e=>{ let m; try { m=JSON.parse(e.data); } catch { return; } on[n](m); }); s.onerror=()=>on.lost(); return s; },
+  gift:{ ready:()=>call('GET','/api/lernfoto',{ms:4000}).then(()=>true,()=>false), async send(x,d,save){ x.slot||=[...crypto.getRandomValues(new Uint8Array(12))].map(b=>b.toString(16).padStart(2,'0')).join(''); save(); try { await call('POST','/api/lernfoto/'+x.slot,{body:JSON.stringify(d?{bild:d.bild,plan:d.plan}:{}),ms:60000,headers:{'content-type':'application/json'}}); return true; } catch { return false; } } },      // Fotos zum Lernen, siehe lernfoto.js
   refresh:async()=>okInfo(await call('GET','/api/info',{ms:3000})),
   assets:{ url:id=>'/blob/'+encodeURIComponent(id), delete:async id=>{ await stubborn(()=>call('DELETE','/api/blob/'+encodeURIComponent(id))); },
     upload:async b=>({id:(await stubborn(()=>call('POST','/api/blob',{body:b,ms:60000,headers:{'content-type':/^image\/(jpeg|png|webp)$/.test(b.type)?b.type:'image/jpeg'}}))).id}) } });
@@ -83,7 +84,7 @@ function connect(info,line){
 
   const db={ doc:p=>({id:p.split('/')[1],path:p,set:v=>{ let j; try { j=JSON.stringify(v); } catch(e){ return Promise.reject(e); } return v&&typeof v==='object'&&!Array.isArray(v)?write(p,j):Promise.reject(error('refused','Kein Objekt')); },delete:()=>write(p,null)}),
     collection:c=>({ onSnapshot(cb){ let f=s=>cb(s); if (!subs.has(c)) subs.set(c,new Set()); subs.get(c).add(f); if (synced||queue.size) Promise.resolve().then(()=>{ if (subs.get(c).has(f)) show(c,f); }); return ()=>{ subs.get(c).delete(f); }; } }) };
-  const lan={ info, db, assets:line.assets||null, unsaved:false, get status(){ return state; }, get waiting(){ return queue.size; },
+  const lan={ info, db, assets:line.assets||null, gift:line.gift||null, modell:line.modell||null, unsaved:false, get status(){ return state; }, get waiting(){ return queue.size; },
     async fresh(ms=2000){ for (const t=Date.now();!got&&Date.now()-t<ms;) await wait(50); },                             // nach dem Aufwachen kurz warten, bis der gemeinsame Stand wieder da ist
     async refreshInfo(){ try { lan.info=await line.refresh?.()||lan.info; } catch {} return lan.info; },
     onStatus(cb){ watchers.add(cb); if (state) cb(state); return ()=>{ watchers.delete(cb); }; } };

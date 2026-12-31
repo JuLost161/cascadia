@@ -35,9 +35,9 @@ function makeGame(m){
   const g={id:cleanId(m.id),created:+m.created||Date.now(),updated:+m.updated||0,cards:Object.fromEntries(ANIMALS.map(a=>[a,m.cards[a]])),reveal:m.reveal??null,gate:+m.gate||null,done:!!m.done,guest:!!m.guest,demo:!!m.demo};
   return Object.defineProperty(g,'players',{get:()=>[...people.values()].filter(p=>p.gid===g.id).sort((a,b)=>a.seat-b.seat||(a.id<b.id?-1:1))});
 }
-const makePerson = (gid,name='',more={}) => ({id:uid(),gid,name,seat:Date.now(),cones:0,counted:false,tiles:[],photo:null,shot:null,ready:false,from:null,updated:0,...more});      // counted: Zapfen angefasst oder „keine“ bestätigt. shot: Kennung des Fotos, aus dem die Plättchen stammen
+const makePerson = (gid,name='',more={}) => ({id:uid(),gid,name,seat:Date.now(),cones:0,counted:false,tiles:[],photo:null,shot:null,ready:false,phone:false,go:null,from:null,updated:0,...more});      // counted: Zapfen angefasst oder „keine“ bestätigt. shot: Kennung des Fotos, aus dem die Plättchen stammen. phone: spielt mit eigenem Handy. go: hat „Auflösung starten“ getippt (siehe pass)
 const metaOf = g => ({id:g.id,created:g.created,updated:g.updated,cards:g.cards,reveal:g.reveal,gate:g.gate,done:g.done});
-const boardOf = p => ({id:p.id,gid:p.gid,name:p.name,seat:p.seat,from:p.from,updated:p.updated,cones:p.cones,counted:p.counted,tiles:p.tiles.map(({q,r,a,b,rot,animal,check})=>({q,r,a,b,rot,animal,check})),photo:p.photo,shot:p.shot,ready:p.ready});
+const boardOf = p => ({id:p.id,gid:p.gid,name:p.name,seat:p.seat,from:p.from,updated:p.updated,cones:p.cones,counted:p.counted,tiles:p.tiles.map(({q,r,a,b,rot,animal,check})=>({q,r,a,b,rot,animal,check})),photo:p.photo,shot:p.shot,ready:p.ready,phone:p.phone,go:p.go});
 function takeGame(m){                                    // Stand eines anderen Geräts übernehmen
   if (!okMeta(m)||dirty.has('games/'+m.id)) return;
   const old=S.games.get(m.id), was=old?.reveal??null, gate=old?.gate;
@@ -53,7 +53,7 @@ function takeGame(m){                                    // Stand eines anderen 
 }
 function takePerson(b){
   if (!b?.id||!b.gid||dirty.has('boards/'+b.id)) return; const id=cleanId(b.id), p=people.get(id), l=live.get(id), n=p||makePerson(cleanId(b.gid),'',{id,seat:0}); n.stored=true;
-  const v={gid:cleanId(b.gid),name:b.name!=null?String(b.name).slice(0,24):n.name,seat:b.seat??n.seat,from:b.from||null,updated:b.updated||0,cones:Math.max(0,Math.min(31,b.cones|0)),tiles:okTiles(b.tiles),photo:okPhoto(b.photo),counted:b.counted===undefined?n.counted:!!b.counted,shot:/^\w{1,20}$/.test(b.shot||'')?String(b.shot):null,ready:b.ready??(b.tiles?.length>0)};
+  const v={gid:cleanId(b.gid),name:b.name!=null?String(b.name).slice(0,24):n.name,seat:b.seat??n.seat,from:b.from||null,updated:b.updated||0,cones:Math.max(0,Math.min(31,b.cones|0)),tiles:okTiles(b.tiles),photo:okPhoto(b.photo),counted:b.counted===undefined?n.counted:!!b.counted,shot:/^\w{1,20}$/.test(b.shot||'')?String(b.shot):null,ready:b.ready??(b.tiles?.length>0),phone:b.phone===undefined?n.phone:!!b.phone,go:/^[A-D]{5}\d{1,3}-\w{1,10}$/.test(b.go||'')?b.go:null};
   if (p&&(S.lan?JSON.stringify(boardOf({...p,...v}))===JSON.stringify(boardOf(p)):v.updated<=p.updated)) return;
   if (l?.run){ l.missed=b; for (const k of ['tiles','photo','shot','ready']) delete v[k]; }     // hier wird gerade ein neues Foto gelesen: Name und Zapfen trotzdem übernehmen
   else if (l&&(v.photo&&v.photo.asset!==p?.photo?.asset&&v.photo.asset!==l.asset||v.shot&&l.shot&&v.shot!==l.shot)) Object.assign(l,{flat:null,photo:null,grid:null,scan:null,help:null,quality:null,shot:null,first:0,align:false,error:'',undo:[]});   // jemand anderes hat ein neues Foto geladen
@@ -121,7 +121,8 @@ function model(){                                         // Farbmodell, vorsich
 const mine = recall('cascadia.me',{});
 function me(g){ if (!g||mine[g.id]==='') return null; let p=people.get(mine[g.id]); if (p&&p.gid===g.id) return p;
   const old=new Set(Object.values(mine)); p=g.players.find(x=>x.from&&old.has(x.from)); if (p){ mine[g.id]=p.id; retain('cascadia.me',mine); } return p||null; }   // nächste Partie: gleiches Handy, gleicher Spieler
-const iAm = (g,p) => { mine[g.id]=p.id; const k=Object.keys(mine); if (k.length>40) delete mine[k[0]]; retain('cascadia.me',mine); };
+const iAm = (g,p) => { const old=me(g); if (old&&old!==p) release(old); if (!p.phone&&!g.demo){ p.phone=true; if (S.games.has(g.id)) saveP(p); } mine[g.id]=p.id; const k=Object.keys(mine); if (k.length>40) delete mine[k[0]]; retain('cascadia.me',mine); };
+const release = p => { if (p.phone||p.go){ p.phone=false; p.go=null; saveP(p); } };      // dieses Handy gehört nicht mehr zu diesem Platz: Auf ihn wartet dann niemand
 const current = () => [...S.games.values()].filter(g=>!g.demo&&!g.done&&Date.now()-g.created<72e6).sort((a,b)=>b.created-a.created)[0]||null;
 const lastDone = seen => [...S.games.values()].filter(x=>x.done&&!x.demo&&!x.guest&&Date.now()-x.updated<72e5&&(seen==='any'||me(x)||seen&&recall('cascadia.last','')===x.id)).sort((a,b)=>b.updated-a.updated)[0]||null;   // eben gespielt
 const killed = new Set();                 // gelöschte Partien: ihre Kennung wird nicht noch einmal vergeben
@@ -143,7 +144,7 @@ function addPlayer(g,name){ const p=makePerson(g.id,name.trim().slice(0,24)); pe
 function removePlayer(p){ dropPhoto(p); forget(p.id); people.delete(p.id); live.delete(p.id); const g=S.games.get(p.gid); if (g&&!g.demo) mark(g.guest?'guest':'boards/'+p.id,null); if (g?.guest) mark('guest',()=>0); }
 async function dropPhoto(p){ if (!p.photo) return; const as=await caps.assets; as?.delete(p.photo.asset)?.catch?.(()=>{}); }
 function enter(g){ const p=me(g); if (!g.guest&&!g.demo&&/^#r-/.test(location.hash)) try { sessionStorage.setItem('cascadia.gesehen',location.hash); } catch {}       // kam über ein verschicktes Ergebnis und spielt jetzt selbst: Neuladen führt nicht zurück in die fremde Auflösung
-  Object.assign(S,{view:'game',gid:g.id,focus:null,only:null,sel:null,ask:null,invite:false,mode:'draw',away:false,gate:null,pid:p?.id||null,
+  Object.assign(S,{view:'game',gid:g.id,focus:null,only:null,sel:null,ask:null,invite:false,mode:'draw',away:false,peek:false,gate:null,pid:p?.id||null,
   tab:running(g)?'show':g.done||g.reveal!=null?'result':p||g.players.some(x=>x.tiles.length)?'lands':'cards'}); if (S.tab==='show') S.step=g.reveal; if (!g.demo) retain('cascadia.last',g.id); }
 const names = g => g.players.map((p,i)=>p.name.trim()||'Spieler '+(i+1));
 const nameOf = p => names(S.games.get(p.gid))[S.games.get(p.gid).players.indexOf(p)];
@@ -151,6 +152,13 @@ const calc = g => Cascadia.game(g.cards,g.players);
 const played = g => g.players.length>0&&g.players.every(p=>p.tiles.length);
 const running = g => played(g)&&!g.done&&g.reveal!=null&&Date.now()-g.updated<36e5;   // die Auflösung läuft gerade, Neue steigen beim gleichen Schritt ein
 const checking = g => played(g)&&!g.done&&!g.guest&&g.reveal==null&&!!g.gate&&Math.abs(Date.now()-g.gate)<432e5;   // die Prüfseite vor der Auflösung ist auf allen Handys offen
+// Die Auflösung beginnt erst, wenn alle auf „Auflösung starten“ getippt haben. Jedes Handy sagt das nur für seinen eigenen Spieler (go), darum überschreibt keins das andere.
+// Die Zusage gilt für genau diese Prüfseite, diese Karten, so viele Mitspieler und Handys: Ändert sich daran etwas, tippen alle noch einmal. Wer ohne Handy mitspielt, hält niemanden auf.
+// Springt jemand für ein verschwundenes Handy ein, merkt sich das nur das eigene Gerät (vouched). Den Eintrag des anderen fasst es nicht an, sonst gingen dort im Funkloch eingetragene Zapfen verloren.
+const pass = g => ANIMALS.map(a=>g.cards[a]).join('')+g.players.length+g.players.filter(p=>p.phone).length+'-'+(g.gate||0).toString(36);
+const vouched = new Set();
+const pending = g => g.players.filter(p=>p.phone&&p.go!==pass(g)&&!vouched.has(p.id+pass(g)));
+const agreed = g => g.players.some(p=>p.phone)&&!pending(g).length;
 const allReady = g => played(g)&&g.players.every(p=>p.ready);
 const tell = g => { if (!g||g.demo||g.guest||S.readonly||g.done) return; g.reveal=S.step; save(g); };   // Schritt der Auflösung an alle
 

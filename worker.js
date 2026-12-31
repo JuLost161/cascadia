@@ -9,4 +9,4 @@ function sample(model){
   return {width:W,height:H,data:d};
 }
 onmessage=e=>{ const {id,img,model,start,warm}=e.data; if (warm){ try { postMessage({warm:!!Scan.read(sample(model),model)}); } catch {} return; }
-  try { postMessage({id,result:Scan.read(img,model,start)}); } catch(err){ postMessage({id,error:String(err?.message||err)}); } };
+  try { postMessage({id,result:Scan.read(img,model,start,undefined,at=>postMessage({id,at}))}); } catch(err){ postMessage({id,error:String(err?.message||err)}); } };

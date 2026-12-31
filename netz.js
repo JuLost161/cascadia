@@ -1,5 +1,5 @@
 // Verbindung übers Internet, wenn kein Mac als Server da ist: Die Handys treffen sich an einem „Tisch“ in einer Firebase-Datenbank, ohne deren Bibliothek.
-// Eingeschaltet nur durch <meta name="cascadia-netz" content="https://….firebasedatabase.app"> in der Seite (siehe website.js). Fotos bleiben auf dem Gerät.
+// Eingeschaltet nur durch <meta name="cascadia-netz" content="https://….firebasedatabase.app"> in der Seite (siehe website.js). Fotos bleiben auf dem Gerät, außer jemand gibt sie zum Lernen frei (lernfoto.js).
 // Ablage: tische/<Code>/<games|boards>/<id> = {j: Eintrag als Text, '' heißt gelöscht, v: Fassung, b: Gerät, t: Ankunft nach der Uhr der Datenbank, a: Alter bei der Ankunft in ms}.
 // Die Regeln (firebase.rules.json) nehmen nur v = bisherige Fassung + 1 an. So merkt ein Handy, wenn ihm jemand zuvorgekommen ist, statt dessen Änderung zu überschreiben.
 (root => {
@@ -48,7 +48,17 @@ function line(error){
       if (!k.length){ const docs=[]; if (raw.size&&m&&(m.data===null||[...raw.keys()].some(p=>{ const [c,id]=p.split('/'); return reborn(p,m.data?.[c]?.[id]); }))) forget(); for (const c of ['games','boards']) for (const [id,x] of Object.entries(m?.data?.[c]||{})){ const d=good(x); if (!d||!PATH.test(c+'/'+id)) continue; learn(c+'/'+id,d); docs.push({c,id,data:value(d),rev:d.v}); } return on.all({boot:'netz'+epoch,docs}); }
       const p=k.join('/'), d=good(m.data); if (k.length!==2||!PATH.test(p)||!d) return on.lost(); if (reborn(p,m.data)){ forget(); return on.lost(); } if (!learn(p,d)) return on.ping(0); const v=value(d); v?on.set({c:k[0],id:k[1],data:v,rev:d.v}):on.del({c:k[0],id:k[1],rev:d.v}); });
     hear('patch',()=>on.lost()); hear('keep-alive',()=>on.ping(0)); hear('cancel',()=>on.lost()); hear('auth_revoked',()=>on.lost()); s.onerror=()=>on.lost(); return s; }
-  return {store:'cascadia.netz.'+code,silent:50000,first:60000,keep:2592e6,send,stream,assets:null};
+  // Fotos zum Lernen: lernfotos/<000 bis 398> = {k,z,bild,plan,t}. Lesen kann sie niemand über die Seite, nur t verrät, ob ein Platz belegt ist (0: wieder frei). Die feste Zahl der Plätze hält den Speicher für die Partien frei.
+  // Ändern darf einen belegten Platz nur, wer seinen bisherigen Schlüssel als z mitschickt. Jeder neue Schlüssel wird vor dem Senden gemerkt: Geht nur die Antwort verloren, lässt sich das Foto trotzdem noch löschen.
+  const spot=n=>`${DB}/lernfotos/${n}`, taken=async n=>{ const r=await fetch(spot(n)+'/t.json',{cache:'no-store',signal:AbortSignal.timeout(8000)}); if (!r.ok) throw error('refused','Keine Ablage für Fotos'); return !!await r.json(); };
+  const lay=async(x,z,d)=>{ const r=await fetch(spot(x.slot)+'.json?x-http-method-override=PUT&print=silent',{method:'POST',headers:{'content-type':'text/plain'},signal:d?.signal||AbortSignal.timeout(2e4),body:JSON.stringify({k:x.keys[0],z:z||'',bild:d?.bild||'',plan:d?.plan||'',t:d?{'.sv':'timestamp'}:0})}); if (!r.ok&&r.status!==401&&r.status!==403) throw error('busy','Später noch einmal'); return r.ok; };
+  const gift={ ready:()=>taken('399').then(()=>true,()=>false),
+    async send(x,d,save){ try {                           // d fehlt: Platz leeren. true: erledigt, false: später noch einmal
+      if (x.slot!==null){ if (x.keys.length<2) x.keys=[fresh(),...x.keys]; for (let i=0;i<2;i++){ save(); if (await lay(x,x.keys[1],d)){ x.keys=[x.keys[0]]; save(); return true; } x.keys=[fresh(),x.keys[0]]; } x.slot=null; x.keys=[]; save(); }      // abgelehnt: Vielleicht kam der letzte Versuch doch an, dann gilt schon dessen Schlüssel. Sonst ist der Platz geleert und neu vergeben, das Foto also weg
+      if (!d) return true;
+      for (let i=0;i<12;i++){ const n=String(Math.floor(Math.random()*399)).padStart(3,'0'); if (await taken(n)) continue; x.slot=n; x.keys=[fresh()]; save(); if (await lay(x,'',d)) return true; x.slot=null; x.keys=[]; save(); } return false;
+    } catch { return false; } } };
+  return {store:'cascadia.netz.'+code,silent:50000,first:60000,keep:2592e6,send,stream,assets:null,gift,modell:async p=>{ const r=await fetch(DB+'/modell/aktuell'+p+'.json',{cache:'no-store',signal:AbortSignal.timeout(2e4)}); if (!r.ok) throw error('refused','Kein Modell'); return r.json(); }};      // siehe modell.js
 }
 function start({connect,error}){
   const lan=connect({lan:false,urls:[link(code)],name:'Internet'},line(error)), db=lan.db, KEY='cascadia.learn', ears=new Set(), theirs=new Map();

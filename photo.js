@@ -8,13 +8,13 @@ function small(photo){ const f=Math.min(1,1100/Math.max(photo.width,photo.height
 
 let reader=null, turn=0; const waiting=new Map();
 function helper(){                                       // der Leser im Hintergrund; gibt es ihn nicht, liest die Seite selbst
-  if (reader==null) try { reader=new Worker('worker.js'+VERSION); reader.onmessage=e=>{ const w=waiting.get(e.data.id); waiting.delete(e.data.id); w&&(e.data.error?w.no(new Error(e.data.error)):w.ok(e.data.result)); }; reader.onerror=()=>{ reader=false; for (const w of waiting.values()) w.ok(w.here()); waiting.clear(); }; } catch { reader=false; }
+  if (reader==null) try { reader=new Worker('worker.js'+VERSION); reader.onmessage=e=>{ const w=waiting.get(e.data.id); if (e.data.at!=null){ w?.onstep?.(e.data.at); return; } waiting.delete(e.data.id); w&&(e.data.error?w.no(new Error(e.data.error)):w.ok(e.data.result)); }; reader.onerror=()=>{ reader=false; for (const w of waiting.values()) w.ok(w.here()); waiting.clear(); }; } catch { reader=false; }
   return reader;
 }
 let warmed=false; function warmUp(){ if (warmed) return; warmed=true; setTimeout(()=>helper()?.postMessage?.({warm:true,model:model()}),400); }   // schon vor dem ersten Foto starten
-function scan(img,start){
+function scan(img,start,onstep){                          // onstep(0 bis 1): wie weit das gründliche Nachlesen ist
   const here=()=>Scan.read(img,model(),start); if (!helper()) return here();
-  return new Promise((ok,no)=>{ const id=++turn; waiting.set(id,{ok,no,here}); reader.postMessage({id,img:{width:img.width,height:img.height,data:img.data},model:model(),start}); });
+  return new Promise((ok,no)=>{ const id=++turn; waiting.set(id,{ok,no,here,onstep}); reader.postMessage({id,img:{width:img.width,height:img.height,data:img.data},model:model(),start}); });
 }
 async function job(p,fn){                                 // ein Leseauftrag je Spieler, mit Fortschritt, Abbruch und Fehlertext
   const l=L(p.id); l.run?.ctl.abort(); const run=l.run={text:'Landschaft wird gelesen',step:1,ctl:new AbortController()}; l.error=''; draw(); await nap();
@@ -24,13 +24,16 @@ async function job(p,fn){                                 // ein Leseauftrag je 
   catch(e){ if (e?.code!=='cancelled'&&l.run===run){ l.error=why(e); if (!e?.code) console.error(e); if (l.photo&&!p.tiles.length&&e?.code!=='photo'){ l.grid=l.grid||Vision.defaultGrid(l.photo.width,l.photo.height); l.align=true; } } }
   finally { if (l.run===run){ l.run=null; catchUp(p.id,l); draw(); } }
 }
+function careful(p,l,run,at){                             // die Landschaft ist gefunden, jetzt sieht die App jedes Plättchen mehrmals an. Nur der Balken rückt vor, die Seite wird einmal neu gezeichnet
+  if (l.run!==run) return; const first=run.at==null; run.at=at; if (first){ run.text='Jedes Plättchen wird noch einmal genau geprüft'; draw(); } else { const bar=document.querySelector('#rb-'+p.id); if (bar) bar.value=at; }
+}
 const takePhoto = (p,file) => job(p,async(l,run,step)=>{
-  l.align=false; l.grid=null; const photo=await Vision.load(file); if (l.run!==run) return; l.photo=photo;
+  l.align=false; l.grid=null; l.trouble=null; const photo=await Vision.load(file); if (l.run!==run) return; l.photo=photo;
   if (l.shown) URL.revokeObjectURL(l.shown); l.shown=URL.createObjectURL(file); draw();
-  const {img,f}=small(photo), r=await scan(img); if (l.run!==run) return;
+  const {img,f}=small(photo), r=await scan(img,undefined,at=>careful(p,l,run,at)); if (l.run!==run) return;
   if (r&&r.tiles.length>=8){ l.grid={H:zoom(r.H,1/f),cells:r.cells}; return accept(p,run,r.tiles,r); }
   if (sampleOk) return byClaude(p,l,run,step);
-  l.grid=Vision.defaultGrid(photo.width,photo.height); l.align=true; l.error='Die Plättchen waren auf diesem Foto nicht zu finden. Mach am besten ein neues, gerade von oben. Oder leg die Sechsecke selbst auf.';
+  l.grid=Vision.defaultGrid(photo.width,photo.height); l.align=true; l.error='Auf diesem Foto konnte die App keine Plättchen finden.'; l.trouble=Scan.glance(img).hints;
 });
 async function byClaude(p,l,run,step){                    // Ausweichweg, wenn das Gerät allein nicht weiterkommt
   const sample=await caps.sample; step('Claude sucht die Plättchen',1,true);
@@ -42,9 +45,9 @@ async function byClaude(p,l,run,step){                    // Ausweichweg, wenn d
 async function accept(p,run,tiles,read){                  // read: die Lesung zu genau diesem Foto. Erst hier löst sie die alte ab, zusammen mit Plättchen und Bild: Wer vorher abbricht, behält alles Alte
   const l=L(p.id); if (l.run!==run) return; if (!tiles.length) throw {code:'none'};
   const flat=await Vision.flat(l.photo,l.grid.H,tiles.map(t=>[t.q,t.r])); if (l.run!==run) return;
-  const now=people.get(p.id); if (!now) return; l.missed=null; l.undo=[]; l.align=false; l.hand=false; l.quality=read?.quality||null; l.scan=read||null; l.anyway=false; l.first=tiles.filter(t=>t.check).length; l.help=Object.fromEntries(tiles.filter(t=>t.check).map(t=>[key(t.q,t.r),{why:t.why,alt:t.alt}]));
+  const now=people.get(p.id); if (!now) return; l.missed=null; l.undo=[]; l.align=false; l.hand=false; l.quality=read?.quality||null; l.scan=read||null; l.anyway=l.skip=false; l.first=tiles.filter(t=>t.check).length; l.help=Object.fromEntries(tiles.filter(t=>t.check).map(t=>[key(t.q,t.r),{why:t.why,alt:t.alt}]));
   l.shot=now.shot=uid(); now.tiles=tiles; now.ready=false; l.flat={url:URL.createObjectURL(flat.blob),box:flat.box}; if (S.pid===p.id){ S.sel=null; S.mode='draw'; S.fresh=p.id; setTimeout(()=>{ S.fresh=null; },2500); if (!tiles.some(t=>t.check)) l.look=true; }
-  saveP(now); store(now.id,flat); keep(now.id,flat.blob);
+  l.raw=null; saveP(now); store(now.id,flat); keep(now.id,flat.blob); if ((mayGive()||gifts.ja)&&gifts.ja!==false){ const shot=l.shot; whole(l.photo,l.grid.H,tiles.map(t=>[t.q,t.r])).then(raw=>{ if (raw&&l.shot===shot&&gifts.ja!==false){ l.raw={...raw,shot}; keep(now.id,flat.blob); } }).catch(()=>{}); }      // zum Lernen, siehe lernfoto.js
 }
 const reread = p => job(p,async(l,run)=>{                 // nach dem Anpassen des Rasters
   const {img,f}=small(l.photo), known=l.grid.cells.length>=5?l.grid.cells:null, H=zoom(l.grid.H,f), same=Scan.sameSize(Scan.discs(img));
@@ -73,12 +76,12 @@ const KEEP=864e5, kept=new Map(); let shelf=null;
 const openShelf=()=>shelf||=new Promise((ok,no)=>{ const r=indexedDB.open('cascadia',1); r.onupgradeneeded=()=>r.result.createObjectStore('fotos',{keyPath:'id'}); r.onsuccess=()=>{ r.result.onclose=()=>{ shelf=null; }; ok(r.result); }; r.onerror=r.onblocked=()=>no(r.error); });
 async function onShelf(mode,fn){ for (let i=0;i<2;i++) try { const db=await openShelf(); return await new Promise((ok,no)=>{ const t=db.transaction('fotos',mode), q=fn(t.objectStore('fotos')); t.oncomplete=()=>ok(q?.result); t.onerror=t.onabort=()=>no(t.error); }); } catch { shelf=null; } return null; }      // ohne Ablage geht es weiter wie bisher
 async function keep(pid,blob){ const l=L(pid), p=people.get(pid); if (!p||S.games.get(p.gid)?.demo) return;
-  const rec={id:pid,shot:l.shot,at:Date.now(),box:l.flat.box,help:l.help,first:l.first,quality:l.quality,scan:l.scan?{proof:l.scan.proof,offset:l.scan.offset}:null,photo:null}; if (!await caps.assets) rec.photo=await blob.arrayBuffer(); if (l.shot===rec.shot&&people.has(pid)) await onShelf('readwrite',s=>s.put(rec)); }
+  const rec={id:pid,shot:l.shot,at:Date.now(),box:l.flat.box,help:l.help,first:l.first,quality:l.quality,scan:l.scan?{proof:l.scan.proof,offset:l.scan.offset}:null,photo:null,raw:l.raw||null}; if (!await caps.assets) rec.photo=await blob.arrayBuffer(); if (l.shot===rec.shot&&people.has(pid)) await onShelf('readwrite',s=>s.put(rec)); }
 function forget(pid){ kept.delete(pid); onShelf('readwrite',s=>s.delete(pid)); }
 async function sweep(){ const now=Date.now(); for (const r of await onShelf('readonly',s=>s.getAll())||[]) if (!(Math.abs(now-r.at)<KEEP)) forget(r.id); else if (!kept.has(r.id)) kept.set(r.id,r); }
 sweep().then(()=>{ if (kept.size) window.draw?.(); }); setInterval(sweep,18e5);
 function remember(p){ const l=live.get(p.id), r=kept.get(p.id); if (!r||!p.shot||r.shot!==p.shot||l?.shot===p.shot||l?.run) return l; const k=L(p.id);
-  return Object.assign(k,{shot:r.shot,help:r.help,first:r.first,quality:r.quality,scan:r.scan,flat:r.photo?{url:URL.createObjectURL(new Blob([r.photo],{type:'image/jpeg'})),box:r.box}:null}); }
+  return Object.assign(k,{shot:r.shot,help:r.help,first:r.first,quality:r.quality,scan:r.scan,raw:r.raw||null,flat:r.photo?{url:URL.createObjectURL(new Blob([r.photo],{type:'image/jpeg'})),box:r.box}:null}); }
 
 /* ---------- Raster von Hand auf das Foto legen ---------- */
 function align(p){

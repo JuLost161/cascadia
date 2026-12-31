@@ -46,9 +46,9 @@ function board(tiles,o={}){
   for (const k of ghosts){ const [x,y]=xy(...k.split(',').map(Number)); s+=`<g class="ghost" data-act="add" data-v="${k}" role="button" tabindex="0" aria-label="Plättchen ergänzen"><polygon points="${poly(x,y,0,6,K-4)}"/><path d="M${f(x-9)} ${f(y)}h18M${f(x)} ${f(y-9)}v18"/></g>`; }
   for (const t of tiles){ const k=key(t.q,t.r), [x,y]=xy(t.q,t.r), dim=items&&!main.has(k)&&!near.has(k);
     s+=`<g class="tile${dim?' dim':''}${o.edit?' hit':''}"${o.edit?` data-act="sel" data-v="${k}" role="button" tabindex="0" aria-label="${[t.animal?NAME[t.animal]:'ohne Tier',NAME[t.a]||'?',t.b!==t.a?NAME[t.b]||'?':''].filter(Boolean).join(', ')}"`:''}>`
-      +(photo?`<polygon points="${poly(x,y)}" fill="transparent"/>${t.animal?`<use href="#t-${t.animal}" x="${f(x+10)}" y="${f(y+8)}" width="26" height="26"/>`:''}`:tileArt(t,x,y))
+      +(photo?`<polygon points="${poly(x,y)}" fill="transparent"/>${t.animal&&!o.marks?`<use href="#t-${t.animal}" x="${f(x+10)}" y="${f(y+8)}" width="26" height="26"/>`:''}`:tileArt(t,x,y))
       +`<polygon class="rim" points="${poly(x,y)}"/>`
-      +(t.check&&o.edit?`<g class="ask"><circle cx="${f(x)}" cy="${f(y-34)}" r="12"/><text x="${f(x)}" y="${f(y-28.5)}">?</text></g>`:'')+'</g>'; }
+      +(t.check&&o.marks?`<polygon class="doubt" points="${poly(x,y,0,6,K-3)}"/>`:'')+(t.check&&(o.edit||o.marks)?`<g class="ask"><circle cx="${f(x)}" cy="${f(y-34)}" r="12"/><text x="${f(x)}" y="${f(y-28.5)}">?</text></g>`:'')+'</g>'; }
   if (items){
     const lines=items.filter(i=>i.line&&counts(i));
     for (const k of near) if (!main.has(k)){ const t=k.split(',').map(Number),[x,y]=xy(...t); s+=`<circle class="near" cx="${f(x)}" cy="${f(y)}" r="27"/>`; }
