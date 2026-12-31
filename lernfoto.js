@@ -1,4 +1,4 @@
-// Fotos zum Lernen: Wer zustimmt, gibt den Ausschnitt mit der Landschaft samt bestätigter Lösung ab. Auf der Website trainiert damit nachts ein Rechner bei GitHub (training/nacht.js), im WLAN bleibt alles auf dem Mac.
+// Fotos zum Lernen: Wer zustimmt, gibt den Ausschnitt mit der Landschaft samt bestätigter Lösung ab. Auf der Website trainiert damit einmal pro Woche ein Rechner bei GitHub (training/nacht.js), im WLAN bleibt alles auf dem Mac.
 // Gefragt wird einmal je Browser. Ohne Ja geht nichts hinaus, und wer es sich anders überlegt, löscht damit auch, was dieser Browser schon abgegeben hat.
 // Abgegeben wird erst, was bestätigt ist: der Ausschnitt ohne Aufnahmeort und andere Zusatzdaten, das Raster, die Plättchen, die erste Lesung der App und das Datum. Kein Name, kein Tisch.
 // Die Wahrheit steht im localStorage, nicht im Arbeitsspeicher: So gilt ein Nein sofort in allen offenen Tabs, und keiner vergisst die Schlüssel des anderen.

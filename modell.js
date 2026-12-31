@@ -1,4 +1,4 @@
-// Neueste Erkennung: Auf der Website trainiert nachts ein Rechner bei GitHub mit freigegebenen Fotos (training/nacht.js). Besteht sie dort alle Vergleiche, liegt sie unter modell/aktuell/<Leseweg> in der Datenbank, und jedes Handy holt sie sich beim Öffnen.
+// Neueste Erkennung: Auf der Website trainiert einmal pro Woche ein Rechner bei GitHub mit freigegebenen Fotos (training/nacht.js). Besteht sie dort alle Vergleiche, liegt sie unter modell/aktuell/<Leseweg> in der Datenbank, und jedes Handy holt sie sich beim Öffnen.
 // Es sind nur Zahlen, nie Programm. Passt etwas nicht (andere Fassung der App, anderer Aufbau, kein Netz), gilt das eingebaute Modell aus model.js. Auch „zurück zur vorigen“ läuft darüber.
 const READER=document.querySelector('meta[name="cascadia-lesen"]')?.content||'', BUILTIN=COLOR_MODEL, MODELL='cascadia.modell'; let modelNow={nr:0,t:0};
 function alike(a,b){                                      // gleicher Aufbau wie das eingebaute Modell, lauter brauchbare Zahlen
