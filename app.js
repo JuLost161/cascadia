@@ -35,7 +35,8 @@ function showStage(g){                                    // Auflösung läuft i
   if (S.sel) closeEdit(); S.invite=false; if (stage) Reveal.unmount(); stage=g.id; last=''; shown='show'; document.body.classList.remove('fixed'); scrollTo(0,0);
   Reveal.mount($('#app'),{...now,
     onStep:n=>{ S.step=n; tell(g); if (n>=Reveal.STEPS.length-1){ S.auto=false; finish(g); } draw(); }, onAuto:v=>{ S.auto=v; draw(); },
-    onClose:()=>{ leaveStage(); draw(); }});
+    onClose:()=>{ leaveStage(); draw(); },
+    ...(g.demo?{}:{picture:()=>poster(G()),shareLabel:()=>giveLabel(),onShare:()=>A.image()})});
 }
 function leaveStage(){ const g=G(); S.auto=false; if (!g.done&&g.reveal>=Reveal.STEPS.length-1) finish(g); S.away=!g.done; S.focus=null; S.tab='result'; S.peek=g.done; }   // wer vorher aussteigt, sieht den Sieger noch nicht
 function finish(g){ if (g.done||g.demo) return; g.done=true; g.reveal=S.step; save(g); }

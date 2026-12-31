@@ -191,7 +191,7 @@ function result(g){
 }
 function shareBox(g){                                     // das Bild ist schon fertig, wenn jemand auf Teilen tippt
   const b=poster(g), n=names(g), r=calc(g), link=S.lan&&!g.guest;
-  return `<section class="note"><h2>Ergebnis teilen</h2>${b.bad?'':`<div class="teilbild" style="aspect-ratio:${POSTER.w}/${posterSize(n.length).h}">${b.url?`<img src="${b.url}" alt="Ergebnisbild: ${esc(r.order.map(i=>`${n[i]} ${r.players[i].total}`).join(', '))}">`:'<p class="soft">Das Bild wird gezeichnet …</p>'}</div>`}
-  <div class="row">${b.bad?'':btn('image','Als Bild teilen',{ic:'pic'})}${link?btn('send','Link zur Auflösung',{ic:'send',cls:b.bad?'':'alt'}):''}</div>
+  return `<section class="note"><h2>Ergebnis teilen</h2>${b.bad?'':`<div class="teilbild" style="aspect-ratio:${POSTER.w}/${POSTER.h}">${b.url?`<img src="${b.url}" alt="Ergebnisbild: ${esc(r.order.map(i=>`${n[i]} ${r.players[i].total}`).join(', '))}">`:'<p class="soft">Das Bild wird gezeichnet …</p>'}</div>`}
+  <div class="row">${b.bad?'':btn('image',giveLabel(),{ic:'pic'})}${link?btn('send','Link zur Auflösung',{ic:'send',cls:b.bad?'':'alt'}):''}</div>
   <p class="soft">${b.bad?'':'Im Bild sind Namen, Landschaften und Punkte, aber keine Fotos. '}${link?'Wer den Link öffnet, sieht eure ganze Auflösung. Ändern lässt sich darüber nichts, und an euren Tisch führt er auch nicht.':''}</p></section>`;
 }
