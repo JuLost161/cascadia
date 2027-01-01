@@ -655,12 +655,12 @@ function survey({B,cells,list,sure,R},tell){        // je Feld: mögliche Scheib
   for (const s of out.values()){ for (const d of s.disks){ d.off=Math.hypot(d.at[0]-lean[0],d.at[1]-lean[1]); d.z-=BEAST.off*d.off; d.clear=d.clear&&d.z>0; } s.disks.sort((a,b)=>b.z-a.z); } return out;
 }
 const held=s=>!!s.disks[0]?.clear||s.none>.75;            // hier liegt sicher ein Plättchen
+const pale=(B,c)=>{ const [i,j]=B.at(...pos(...c)); let n=0, w=0; for (let a=0;a<GU.length;a++){ const x=i+GU[a], y=j+GV[a], k=y*B.w+x; if (x<0||y<0||x>=B.w||y>=B.h||!B.on[k]) continue; n++; if (blown(B.d,k)) w++; } return n>120?w/n:0; };      // so viel vom Feld ist überstrahlt
 // Übersehene Plättchen: Eine Scheibe mit deutlichem Tierbild oder gut sichtbare Drucksymbole gibt es nur auf einem Plättchen (auf 4800 Tischfeldern der Prüffotos kein einziges Mal). Liegt so etwas genau neben dem Brett, gehört das Feld dazu. Es wird trotzdem nachgefragt.
 // Und was so überstrahlt ist, dass man Tisch und Plättchen nicht unterscheiden kann, wird lieber gefragt als verschwiegen, solange Plättchen fehlen.
 function strays({B,cells},seen){
   const has=new Set(cells.map(c=>key(...c))), next=c=>DIRS.filter(d=>has.has(key(c[0]+d[0],c[1]+d[1]))).length, out=[];
-  const pale=c=>{ const [i,j]=B.at(...pos(...c)); let n=0, w=0; for (let a=0;a<GU.length;a++){ const x=i+GU[a], y=j+GV[a], k=y*B.w+x; if (x<0||y<0||x>=B.w||y>=B.h||!B.on[k]) continue; n++; if (blown(B.d,k)) w++; } return n>120?w/n:0; };
-  const spot=[...seen.values()].filter(s=>!has.has(key(...s.c))&&pale(s.c)>.4), few=spot.length<6;      // eine Spiegelung ist ein Fleck. Ist der halbe Tisch überstrahlt, sagt das nichts
+  const spot=[...seen.values()].filter(s=>!has.has(key(...s.c))&&pale(B,s.c)>.4), few=spot.length<6;      // eine Spiegelung ist ein Fleck. Ist der halbe Tisch überstrahlt, sagt das nichts
   for (;has.size<23;){ let top=null; for (const {c,none,disks} of seen.values()){ if (has.has(key(...c))) continue; const n=next(c); if (!n) continue; const v=(held({none,disks})?3:0)+(few&&n>2&&spot.some(s=>s.c===c)?1:0)+n*.01; if (v>1&&(!top||v>top.v)) top={v,c}; } if (!top) break; has.add(key(...top.c)); out.push(top.c); }
   return out;
 }
@@ -690,6 +690,14 @@ function finish(img,M,top,E,step){
   const more=strays(top,seen); if (more.length){ top=judge(img,M,{...top,cells:[...top.cells,...more]}); seen=survey(top); const late=new Set(more.map(c=>key(...c))); for (const x of top.list) x.late=late.has(x.k); }      // late: nachträglich ergänzt, danach wird immer gefragt. Auch eine lose Scheibe auf dem Tisch sieht so aus
   settle(M,top,seen); tell(b); careful(M,top,f=>tell(b+(1-b)*f)); return top;
 }
+// Tischplatte weglassen: Helles, verwittertes Holz hat die Farben von Gebirge, und dann wirken Tischstücke am Rand wie Plättchen. Eine Landschaft hat aber nie mehr als 23, und auf jedem Plättchen liegt eine Scheibe oder es sind aufgedruckte Tiere zu sehen.
+// Darum erst ganz zum Schluss, wenn alles gelesen ist (so ändert sich an den übrigen Plättchen nichts): Was über 23 hinausgeht, als Gebirge gelesen wurde und weder Scheibe noch Aufdruck hat, fällt weg, das unsicherste zuerst und nur, solange die Landschaft in einem Stück bleibt.
+// Im Zweifel bleibt ein Feld: wenn es am Bildrand abgeschnitten oder überstrahlt ist oder etwas darauf liegen könnte. doubt: Was ohne Beleg übrig ist, könnte statt eines weggefallenen Felds der Tisch sein, dort wird gefragt.
+function tabletop({B,list,pt}){
+  const sure=x=>pt.get(x.k)??0, bare=x=>!held(x)&&x.none>=0&&x.none<.55&&!(x.disks[0]?.z>1.3)&&SIDES[x.best].filter(i=>HABITATS[i]==='M').length>2&&pale(B,x.c)<=.4, whole=l=>joined(l.map(x=>({c:x.c,pt:1}))).length===l.length, weak=list.filter(bare).sort((a,b)=>sure(a)-sure(b)), gone=new Set();
+  for (let x;list.length>23&&(x=weak.find(x=>!gone.has(x)&&whole(list.filter(y=>y!==x))));){ list=list.filter(y=>y!==x); gone.add(x); }
+  const top=Math.max(0,...[...gone].map(sure)); return {list,gone,doubt:new Set(gone.size?list.filter(x=>bare(x)||!held(x)&&sure(x)<top).map(x=>x.k):[])};
+}
 // Beschreiben zwei Startraster dieselben Felder?
 const twin=(A,b)=>{ const f=back(b.H,A.H); return mean(b.cells.map(c=>{ const p=f(...pos(...c)), q=pos(...cellAt(...p)); return Math.hypot(p[0]-q[0],p[1]-q[1]); }))<.13; };
 function read(img,model,given,spy,step){
@@ -698,11 +706,12 @@ function read(img,model,given,spy,step){
   const tried=[]; for (const g of list){ if (tried.length>4||g.v<(list[0].v||0)*.62) break; if (tried.some(t=>twin(t,g))) continue; tried.push(g);
     const r=attempt(img,M,g,E,given); if (r&&(!top||r.worth>top.worth)) top=r; if (r&&r.list.length===23&&r.sure>-.3&&r.worth>r.list.length*.65) break; }      // eine Landschaft hat 23 Plättchen: Findet ein Raster mehr oder weniger, liegt es vielleicht schief, dann lohnen sich auch die übrigen Vermutungen
   if (!top) return null; if (!top.fixed&&M.land) top=finish(img,M,top,E,step);      // von Hand gelegte Raster können schief liegen, dort bleibt es bei den strengeren Nachfragen; ohne M.land lernt test/train.js gerade erst, wie weit der ersten Lesung zu trauen ist
+  let doubt=null; if (!top.fixed&&M.land&&top.list.length>23){ const t=tabletop(top); doubt=t.doubt; if (t.gone.size){ for (const x of t.gone) top.pt.set(x.k,0); top={...top,list:t.list,cells:t.list.map(x=>x.c)}; } }
   spy?.(top.B,top.list); const {H,cells,list:X,pt,L}=top, limit=M.limit||[.9,.9,.9];
   // mehr als 23 Plättchen gibt es nicht: dann sind die schwächsten verdächtig
   const spare=X.length>23&&!top.fixed?new Set([...X].sort((a,b)=>a.own-b.own).slice(0,X.length-23)):new Set();
   const weak=new Set(X.filter(x=>x.own<limit[2]).map(x=>x.k)), shaky=x=>!top.fixed&&DIRS.filter(([a,b])=>weak.has(key(x.c[0]+a,x.c[1]+b))).length>1;      // Wo gleich zwei Nachbarn kaum als Plättchen zu erkennen sind, liegt das Raster dort vielleicht schief: fragen
-  const tiles=X.map(x=>{ const [i,j,rot]=SETUPS[x.best], land=x.good[0]<limit[0]||!!x.old&&(x.old.best!==x.best||x.old.good<LEARN.check), beast=x.good[1]<limit[1], edge=x.own<limit[2]||!!x.late||spare.has(x)||shaky(x), check=land||beast||edge;
+  const tiles=X.map(x=>{ const [i,j,rot]=SETUPS[x.best], land=x.good[0]<limit[0]||!!x.old&&(x.old.best!==x.best||x.old.good<LEARN.check), beast=x.good[1]<limit[1], edge=x.own<limit[2]||!!x.late||!!doubt?.has(x.k)||spare.has(x)||shaky(x), check=land||beast||edge;
     const alt=x.land.flatMap(([p,i])=>x.p.map((q,m)=>({i,m,p:p*q}))).sort((a,b)=>(b.i===x.best&&b.m===x.beast)-(a.i===x.best&&a.m===x.beast)||b.p-a.p).filter((v,n)=>n===0||v.p>.004).slice(0,3).map(({i,m,p})=>({a:HABITATS[SETUPS[i][0]],b:HABITATS[SETUPS[i][1]],rot:SETUPS[i][2],animal:m?ANIMALS[m-1]:null,p:+p.toFixed(3)}));
     return {q:x.c[0],r:x.c[1],a:HABITATS[i],b:HABITATS[j],rot,animal:x.beast?ANIMALS[x.beast-1]:null,check,why:!check?null:edge?'edge':land&&x.hot>.25?'glare':land&&beast?'both':land?'land':'animal',alt}; });
   // Im Schatten wird ein Hirsch so dunkel wie ein Bär, sein Farbton bleibt aber der eines Hirschs. Ist er weniger rot als die anderen Bären dieses Fotos und klar näher an dessen Hirschen: nachfragen, Hirsch als zweiter Vorschlag.
