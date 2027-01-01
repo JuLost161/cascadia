@@ -47,7 +47,7 @@ async function accept(p,run,tiles,read){                  // read: die Lesung zu
   const flat=await Vision.flat(l.photo,l.grid.H,tiles.map(t=>[t.q,t.r])); if (l.run!==run) return;
   const now=people.get(p.id); if (!now) return; l.missed=null; l.undo=[]; l.align=false; l.hand=false; l.quality=read?.quality||null; l.scan=read||null; l.anyway=l.skip=false; l.first=tiles.filter(t=>t.check).length; l.help=Object.fromEntries(tiles.filter(t=>t.check).map(t=>[key(t.q,t.r),{why:t.why,alt:t.alt}]));
   l.shot=now.shot=uid(); now.tiles=tiles; now.ready=false; l.flat={url:URL.createObjectURL(flat.blob),box:flat.box}; if (S.pid===p.id){ S.sel=null; S.mode='draw'; S.fresh=p.id; setTimeout(()=>{ S.fresh=null; },2500); if (!tiles.some(t=>t.check)) l.look=true; }
-  l.raw=null; saveP(now); store(now.id,flat); keep(now.id,flat.blob); if ((mayGive()||gifts.ja)&&gifts.ja!==false){ const shot=l.shot; whole(l.photo,l.grid.H,tiles.map(t=>[t.q,t.r])).then(raw=>{ if (raw&&l.shot===shot&&gifts.ja!==false){ l.raw={...raw,shot}; keep(now.id,flat.blob); } }).catch(()=>{}); }      // zum Lernen, siehe lernfoto.js
+  l.raw=null; saveP(now); store(now.id,flat); keep(now.id,flat.blob); if (gifts.ja&&S.lan?.gift&&!S.readonly){ const shot=l.shot; whole(l.photo,l.grid.H,tiles.map(t=>[t.q,t.r])).then(raw=>{ if (raw&&l.shot===shot&&gifts.ja){ l.raw={...raw,shot,told:true}; keep(now.id,flat.blob); } }).catch(()=>{}); }      // zum Lernen, siehe lernfoto.js
 }
 const reread = p => job(p,async(l,run)=>{                 // nach dem Anpassen des Rasters
   const {img,f}=small(l.photo), known=l.grid.cells.length>=5?l.grid.cells:null, H=zoom(l.grid.H,f), same=Scan.sameSize(Scan.discs(img));
@@ -70,7 +70,7 @@ function learnLater(p){ if (!p.ready||!(live.get(p.id)?.scan||kept.has(p.id))) r
 const photoOf = p => { const l=remember(p); if (l?.flat) return {url:l.flat.url,box:l.flat.box}; return p.photo&&(!S.lan||S.lan.assets)?{url:S.lan?S.lan.assets.url(p.photo.asset):'/_blob/'+encodeURIComponent(p.photo.asset),box:p.photo.box}:null; };
 
 /* ---------- Foto und Vorschläge über ein Neuladen hinweg merken ---------- */
-// Auf der Website liegt das Foto nur auf diesem Handy. Damit nach einem Neuladen beim Nachfragen nichts fehlt, hebt der Browser es mit den Vorschlägen höchstens einen Tag auf.
+// Auf der Website liegt das ganze Foto nur auf diesem Handy (zum Lernen geht der Ausschnitt hinaus, siehe lernfoto.js). Damit nach einem Neuladen beim Nachfragen nichts fehlt, hebt der Browser es mit den Vorschlägen höchstens einen Tag auf.
 // Weg ist es früher, wenn ein neues Foto kommt oder wenn die Partie oder der Spieler gelöscht wird, während die Seite hier offen ist. Speichert ein Server die Fotos (WLAN, Claude), bleiben hier nur die Vorschläge.
 const KEEP=864e5, kept=new Map(); let shelf=null;
 const openShelf=()=>shelf||=new Promise((ok,no)=>{ const r=indexedDB.open('cascadia',1); r.onupgradeneeded=()=>r.result.createObjectStore('fotos',{keyPath:'id'}); r.onsuccess=()=>{ r.result.onclose=()=>{ shelf=null; }; ok(r.result); }; r.onerror=r.onblocked=()=>no(r.error); });

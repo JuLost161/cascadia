@@ -1,5 +1,5 @@
 // Verbindung übers Internet, wenn kein Mac als Server da ist: Die Handys treffen sich an einem „Tisch“ in einer Firebase-Datenbank, ohne deren Bibliothek.
-// Eingeschaltet nur durch <meta name="cascadia-netz" content="https://….firebasedatabase.app"> in der Seite (siehe website.js). Fotos bleiben auf dem Gerät, außer jemand gibt sie zum Lernen frei (lernfoto.js).
+// Eingeschaltet nur durch <meta name="cascadia-netz" content="https://….firebasedatabase.app"> in der Seite (siehe website.js). Fotos bleiben auf dem Gerät, bis auf den Ausschnitt zum Lernen (lernfoto.js, abschaltbar).
 // Ablage: tische/<Code>/<games|boards>/<id> = {j: Eintrag als Text, '' heißt gelöscht, v: Fassung, b: Gerät, t: Ankunft nach der Uhr der Datenbank, a: Alter bei der Ankunft in ms}.
 // Die Regeln (firebase.rules.json) nehmen nur v = bisherige Fassung + 1 an. So merkt ein Handy, wenn ihm jemand zuvorgekommen ist, statt dessen Änderung zu überschreiben.
 (root => {
@@ -54,7 +54,7 @@ function line(error){
   const lay=async(x,z,d)=>{ const r=await fetch(spot(x.slot)+'.json?x-http-method-override=PUT&print=silent',{method:'POST',headers:{'content-type':'text/plain'},signal:d?.signal||AbortSignal.timeout(2e4),body:JSON.stringify({k:x.keys[0],z:z||'',bild:d?.bild||'',plan:d?.plan||'',t:d?{'.sv':'timestamp'}:0})}); if (!r.ok&&r.status!==401&&r.status!==403) throw error('busy','Später noch einmal'); return r.ok; };
   const gift={ ready:()=>taken('399').then(()=>true,()=>false),
     async send(x,d,save){ try {                           // d fehlt: Platz leeren. true: erledigt, false: später noch einmal
-      if (x.slot!==null){ if (x.keys.length<2) x.keys=[fresh(),...x.keys]; for (let i=0;i<2;i++){ save(); if (await lay(x,x.keys[1],d)){ x.keys=[x.keys[0]]; save(); return true; } x.keys=[fresh(),x.keys[0]]; } x.slot=null; x.keys=[]; save(); }      // abgelehnt: Vielleicht kam der letzte Versuch doch an, dann gilt schon dessen Schlüssel. Sonst ist der Platz geleert und neu vergeben, das Foto also weg
+      if (x.slot!==null){ if (x.keys.length<2) x.keys=[fresh(),...x.keys]; for (let i=0;i<2;i++){ save(); if (await lay(x,x.keys[1],d)){ x.keys=[x.keys[0]]; save(); return true; } if (!i) await taken(x.slot); x.keys=[fresh(),x.keys[0]]; } x.slot=null; x.keys=[]; save(); }      // abgelehnt: Lehnt die Datenbank gerade alles ab, bricht taken hier ab und die Schlüssel bleiben, sonst wäre das Foto nie mehr löschbar. Antwortet sie, kam vielleicht der letzte Versuch doch an, dann gilt schon dessen Schlüssel. Sonst ist der Platz geleert und neu vergeben, das Foto also weg
       if (!d) return true;
       for (let i=0;i<12;i++){ const n=String(Math.floor(Math.random()*399)).padStart(3,'0'); if (await taken(n)) continue; x.slot=n; x.keys=[fresh()]; save(); if (await lay(x,'',d)) return true; x.slot=null; x.keys=[]; save(); } return false;
     } catch { return false; } } };
