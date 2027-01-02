@@ -17,7 +17,7 @@ function draw(){
   if (align.grab) return;                                 // jemand zieht gerade am Raster: danach neu zeichnen
   if (stage){ Reveal.unmount(); stage=null; last=''; }
   document.body.classList.toggle('fixed',S.invite);
-  const html = (S.view==='home'?home()+(S.invite?inviteBox():''):S.tab==='join'?bar(g)+joinPage(g):bar(g)+({cards:setup,lands,gate,result}[S.tab]||(g=>personPage(g,P())))(g)+(S.invite?inviteBox():''))+Lobby.box(); Lobby.turn();
+  const html = (S.view==='home'?home()+(S.invite?inviteBox():''):S.tab==='join'?bar(g)+joinPage(g):bar(g)+({cards:setup,lands,gate,result}[S.tab]||(g=>personPage(g,P())))(g)+(S.invite?inviteBox():''))+Lobby.box(); Lobby.turn(); Tour.turn();
   if (html===last&&!($('#align')&&align.grid!==L(S.pid).grid)) return; last=html;
   const el=document.activeElement, at=el?.id, aim=el&&!at&&el.dataset?.act&&$('#app').contains(el)?`[data-act="${el.dataset.act}"][data-v="${CSS.escape(el.dataset.v||'')}"]`:'', win=$('#edit,.sheet')?.className, sel=el?.type==='text'?[el.selectionStart,el.selectionEnd]:null, typed=[...document.querySelectorAll('#app input[type=text]')].filter(e=>e.value!==e.defaultValue).map(e=>[e.id,e.value]), fold=(d,i)=>d.dataset.k||i, open=new Set([...document.querySelectorAll('#app details')].flatMap((d,i)=>d.open?[fold(d,i)]:[])), down=$('#edit')?.scrollTop;
   $('#app').innerHTML=html; if (S.invite) for (const e of $('#app').children) e.inert=!e.matches('.veil,.klopf'); const asked=$('[data-act=gone]')?.dataset.v; if (asked!==draw.asked){ draw.asked=asked; if (asked) S.askAt=Date.now(); else S.doneAt=Date.now(); scrollTo(0,0); }      // neue Nachfrage oder gerade die letzte beantwortet: Der zweite Tipp eines Doppeltipps trifft nichts, was noch niemand gesehen hat
@@ -78,7 +78,7 @@ const early = () => Date.now()-S.doneAt<600;
 const calm = () => Date.now()-S.askAt<600;                // zweimal schnell an dieselbe Stelle getippt löscht nichts
 function pickFile(id,pid){ const f=$('#'+id); f.dataset.photo=pid||''; f.value=''; f.click(); }
 const A = {
-  home(){ if (S.sel) closeEdit(); backOut(); S.view='home'; S.ask=null; S.invite=false; }, open(id){ enter(S.games.get(id)); }, watch(){ const g=current()||newGame(); enter(g); if (!g.players.some(p=>p.tiles.length)) S.tab='cards'; },
+  tour(){ Tour.open(true); }, home(){ if (S.sel) closeEdit(); backOut(); S.view='home'; S.ask=null; S.invite=false; }, open(id){ enter(S.games.get(id)); }, watch(){ const g=current()||newGame(); enter(g); if (!g.players.some(p=>p.tiles.length)) S.tab='cards'; },
   fresh(){ if (current()?.players.length){ if (S.ask!=='fresh') return A.ask('fresh'); if (calm()) return; } S.ask=null; const g=newGame(); enter(g); S.view='home'; },
   again(id){ const n0=S.games.size, n=again(S.games.get(id)||G()); enter(n); if (S.games.size>n0) S.tab='cards'; S.peek=false; },
   notme(){ const g=current(), p=me(g); if (p) release(p); mine[g.id]=''; retain('cascadia.me',mine); retain('cascadia.name',''); S.ask=null; S.askAt=Date.now(); }, cam(id){ pickFile('cam',id); }, pic(id){ pickFile('pic',id); }, codefoto(){ pickFile('codefoto'); }, table(c){ S.lan.table.go(c); }, newtable(){ S.lan.table.make(); },
@@ -135,12 +135,12 @@ app.addEventListener('focusin',e=>{ const i=e.target; if (i.id==='myname'&&i.val
 // Die Dateifelder liegen fest außerhalb der Ansicht: So geht kein Foto verloren, wenn sich am Tisch etwas ändert, während die Kamera offen ist.
 for (const f of document.querySelectorAll('#files input')) f.addEventListener('change',()=>{ const file=f.files?.[0]; if (!file) return; if (f.id==='codefoto') return readCode(file);
   const p=people.get(f.dataset.photo); if (!p||!S.games.has(p.gid)) return say('Dieser Platz am Tisch wurde inzwischen entfernt.'); Object.assign(S,{view:'game',gid:p.gid,tab:'person',pid:p.id,sel:null,ask:null}); takePhoto(p,file); });
-function closeTop(){ if (S.invite) S.invite=false; else if (S.sel) closeEdit(); else return false; return true; }
+function closeTop(){ if (Tour.close()); else if (S.invite) S.invite=false; else if (S.sel) closeEdit(); else return false; return true; }
 addEventListener('keydown',e=>{ if (e.key==='Escape'&&S.tab!=='show'&&closeTop()) draw(); });
 document.addEventListener('visibilitychange',()=>{ if (document.visibilityState==='hidden'&&S.auto){ S.auto=false; draw(); } else if (document.visibilityState==='visible'&&wish) light(true); });   // ein schlafendes Handy blättert nicht für alle weiter
 // Zurück-Geste des Handys: schließt Fenster und geht eine Ansicht zurück, statt die App zu verlassen
-let hash=location.hash, spot=history.state?.casc||0; const alone=window===window.top;
-const depth = () => S.view==='home'?+S.invite:1+(S.tab==='person'||S.tab==='show'||S.tab==='gate')+2*(S.tab==='cards'&&checking(G()))+!!(S.sel||S.invite);
+let hash=location.hash, spot=history.state?.casc||0; const alone=window===window.top; if (alone) try { history.scrollRestoration='manual'; } catch {}      // die App scrollt selbst, sonst springt die Seite beim Schließen eines Fensters
+const depth = () => Tour.on+(S.view==='home'?+S.invite:1+(S.tab==='person'||S.tab==='show'||S.tab==='gate')+2*(S.tab==='cards'&&checking(G()))+!!(S.sel||S.invite));
 function up(){ if (closeTop()) return; if (S.tab==='show') leaveStage(); else if (S.tab==='person'||S.tab==='gate') go('lands'); else if (S.tab==='cards'&&checking(G())) go('gate'); else A.home(); }
 function trail(){ if (!alone) return; for (let d=(history.state?.casc||0)+1;d<=depth();d++) try { history.pushState({casc:d},''); spot=d; } catch { return; } }      // nur nach einem Tipp: Einträge ohne Zutun überspringt der Browser
 addEventListener('popstate',e=>{ if (location.hash!==hash){ hash=location.hash; return; } if (!alone) return; const to=e.state?.casc||0, back=to<spot; spot=to; if (depth()<=to){ if (back&&to) history.back(); return; } up();      // Fenster schon per Knopf geschlossen: Dessen Eintrag überspringen, sonst täte die erste Geste nichts
