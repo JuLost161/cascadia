@@ -420,9 +420,9 @@ const motif={NR,NT,plates:PLATES,views,match,norm,pack:packMotif,see:(B,c)=>{ co
 // Darum lässt sich jedes Plättchen mit allen 15 Bildern in allen sechs Drehungen vergleichen, Punkt für Punkt. Dieser Zeuge kennt keine Farbgrenzen zwischen Landschaften und irrt deshalb auf anderen Plättchen als die Netze.
 // Für alle Plättchen eines Fotos gemeinsam geschätzt: Farbkurve (Versatz und Kontrast je Merkmal), Rauschen und kleiner Rasterfehler. Je Plättchen frei: ein kleiner eigener Farbversatz und eine kleine Verschiebung.
 // tau: übliche Streuung je Merkmal; own/first: wie weit ein Plättchen vom Licht des Fotos abweichen darf (danach/im ersten Durchgang); gain: ebenso beim Kontrast; cap: So viel zählt ein Punkt höchstens (Schatten, fremde Scheibe, Kratzer);
-// eff: So viele unabhängige Punkte sind es in Wahrheit, Nachbarn irren gemeinsam; sdk: Gewicht der Streuung in der Vorlage; near: Umkreis für die feine Helligkeit; keep/field: wie viele Vermutungen verschoben/weiter verfolgt werden; veils: probierte Stärken einer Spiegelung
+// eff: So viele unabhängige Punkte sind es in Wahrheit, Nachbarn irren gemeinsam; sdk: Gewicht der Streuung in der Vorlage; near: Umkreis für die feine Helligkeit; keep/field: wie viele Vermutungen verschoben/weiter verfolgt werden; veils: probierte Stärken einer Spiegelung, vcost: was ein Schleier der Stärke 100 kostet, wenn Punkte am Anschlag sind und wenn nicht; reach: Wer ohne Schleier weiter zurückliegt, holt das auch mit ihm nicht auf
 const art=(()=>{
-  const Q=4, MAX=10, O={tau:[.09,.12,.16,.1],own:[.05,.07,.16,.001],first:[.13,.2,.4,.001],gain:.2,cap:12,eff:45,sdk:.2,near:.2,keep:6,field:24,pull:.03,loose:.35,veils:[30,60,100,150],vcost:2}, RANGE=[[-.8,1.6],[-.9,1.5],[-2.6,.2],[-1.2,.6]];
+  const Q=4, MAX=10, O={tau:[.09,.12,.16,.1],own:[.05,.07,.16,.001],first:[.13,.2,.4,.001],gain:.2,cap:12,eff:45,sdk:.2,near:.2,keep:6,field:24,pull:.03,loose:.35,veils:[30,60,100,150],vcost:[2,18],reach:30}, RANGE=[[-.8,1.6],[-.9,1.5],[-2.6,.2],[-1.2,.6]];
   // Dreiecksgitter: Eine Drehung um 60° bildet es auf sich selbst ab, gedreht wird also nur die Reihenfolge
   const IJ=[], at=new Map(); for (let j=-30;j<=30;j++) for (let i=-40;i<=40;i++){ const x=.06*(i+j/2), y=.06*j*Math.sqrt(3)/2; if (Math.max(...[0,1,2].map(e=>Math.abs(x*Math.cos(e*Math.PI/3)+y*Math.sin(e*Math.PI/3))))<=.8){ at.set(i+','+j,IJ.length); IJ.push([i,j,x,y]); } }
   const N=IJ.length, X=Float64Array.from(IJ,p=>p[2]), Y=Float64Array.from(IJ,p=>p[3]), TURNS=[Int32Array.from({length:N},(_,n)=>n)]; for (let k=1;k<6;k++) TURNS.push(TURNS[k-1].map(n=>at.get(-IJ[n][1]+','+(IJ[n][0]+IJ[n][1]))));
@@ -470,15 +470,19 @@ const art=(()=>{
         const hot=c0.h/c0.n>.02, burnt=[], T=i=>hot?burnt[i]||=burn(H[i],e.t.g,0):H[i], v=new Float64Array(G), ax=new Int8Array(G).fill(e.x), ay=new Int8Array(G).fill(e.y), line=e.v?Float64Array.from(e.v).sort()[G-O.field]:-1e9, out=new Uint8Array(G);
         for (let i=0;i<G;i++) if (only&&GUESS[i][2]!==only[n]) v[i]=-1e6; else if (e.v&&e.v[i]<line){ out[i]=1; v[i]=-1e5; } else v[i]=fit(c0,T(i),own,s2,least);
         for (const i of [...v.keys()].sort((a,b)=>v[b]-v[a]).slice(0,O.keep)) if (v[i]>-1e5) for (const st of steps) for (let g=0;g<2;g++){ const bx=ax[i], by=ay[i]; let any=false; for (const [dx,dy] of STEPS){ const x=bx+dx*st, y=by+dy*st; if (Math.abs(x)>MAX||Math.abs(y)>MAX) continue; const z=fit(look(x,y),T(i),own,s2,least)-pull*((x-e.x)**2+(y-e.y)**2); if (z>v[i]){ v[i]=z; ax[i]=x; ay[i]=y; any=true; } } if (!any) break; }
-        if (r&&hot) for (const veil of O.veils) for (let i=0;i<G;i++) if (!out[i]&&v[i]>-1e5){ const z=fit(c0,burn(H[i],e.t.g,veil),own,s2,least)-O.vcost*veil/100; if (z>v[i]) v[i]=z; }
+        // Ein Plättchen liegt nur an einer Stelle: Dorthin, wohin die beste Vermutung es rückt, dürfen alle anderen auch. Sonst vergleicht man bei schief gelegten Plättchen eine zurechtgerückte mit lauter danebenliegenden, und ihr Vorsprung ist nur vorgetäuscht
+        const first=v.indexOf(Math.max(...v)), X1=ax[first], Y1=ay[first], c1=look(X1,Y1), far1=pull*((X1-e.x)**2+(Y1-e.y)**2); for (let i=0;i<G;i++) if (!out[i]&&v[i]>-1e5){ const z=fit(c1,T(i),own,s2,least)-far1; if (z>v[i]){ v[i]=z; ax[i]=X1; ay[i]=Y1; } }
+        // Ohne Anschlag ist ein Schleier nur eine Vermutung (auf geprägten Karten besteht die Spiegelung aus Pünktchen, das Mittel wird blass, aber kein Punkt läuft über): Er kostet dann viel mehr, sonst wäre bald jeder Berg ein blasser Wald. Probiert wird er erst im letzten Durchgang, nur bei Vermutungen, die ihn noch brauchen können (reach), und nur, solange er etwas erklärt
+        const haze=new Uint8Array(G), near=hot?-1e5:Math.max(...v)-O.reach; if (hot?r:r===2) for (let i=0;i<G;i++) if (!out[i]&&v[i]>near){ const c=look(ax[i],ay[i]), far=pull*((ax[i]-e.x)**2+(ay[i]-e.y)**2); for (const veil of O.veils){ const z=fit(c,burn(H[i],e.t.g,veil),own,s2,least)-far-O.vcost[+!hot]*veil/100; if (z>v[i]){ v[i]=z; if (!hot) haze[i]=veil; } else if (!hot) break; } }
         let b=0, low=1e9, two=-1e9; for (let i=0;i<G;i++){ if (v[i]>v[b]) b=i; if (!out[i]&&v[i]<low) low=v[i]; } for (let i=0;i<G;i++) if (out[i]) v[i]=low; for (let i=0;i<G;i++) if (GUESS[i][2]!==GUESS[b][2]&&v[i]>two) two=v[i]; e.v=v;
-        const c=look(ax[b],ay[b]); fit(c,T(b),own,s2,least); return {v,b,ax,ay,c,d:[...D],w:Math.min(1,(v[b]-two)/8)}; });
+        const c=look(ax[b],ay[b]); fit(c,T(b),own,s2,least); return {v,b,haze,ax,ay,c,d:[...D],w:Math.min(1,(v[b]-two)/8)}; });
       const L=R.filter(Boolean); if (r===2||L.length<4) break;
       for (let q=0;q<3;q++){ let sw=0,sx=0,sy=0,xx=0,xy=0; for (const {b,w,c} of L){ const m=M.h[b].m; for (let i=0;i<c.n;i+=2){ if (c.hot[i]) continue; const t=m[c.id[i]*Q+q], f=c.f[i*Q+q], u=w*(Math.abs(f-ph.A[q]-ph.G[q]*t)<3.5*ph.tau[q]+(r?0:.3)?1:.1); sw+=u; sx+=u*t; sy+=u*f; xx+=u*t*t; xy+=u*t*f; } } if (sw<100) continue; const mx=sx/sw, my=sy/sw; ph.G[q]=clip((xy/sw-mx*my+.02)/(xx/sw-mx*mx+.02),.4,1.9); ph.A[q]=my-ph.G[q]*mx; } ph.G[3]=ph.G[2];
       for (let q=0;q<Q;q++){ const a=[]; for (const {b,w,c,d} of L){ if (w<.4) continue; const m=M.h[b].m; for (let i=q%3;i<c.n;i+=5) a.push(Math.abs(c.f[i*Q+q]-ph.A[q]-ph.G[q]*m[c.id[i]*Q+q]-(r?d[q]:0))); } if (a.length>60) ph.tau[q]=clip(1.48*median(a),.5*O.tau[q],2*O.tau[q]); }
       const pts=E.flatMap((e,i)=>R[i]?[{p:[1,...pos(...e.t.c)],x:R[i].ax[R[i].b],y:R[i].ay[R[i].b],w:R[i].w}]:[]), plane=k=>{ let c=[0,0,0], u=pts.map(z=>z.w); for (let n=0;n<4;n++){ const A=[[2,0,0],[0,8,0],[0,0,8]], b=[0,0,0]; pts.forEach((z,i)=>{ for (let a=0;a<3;a++){ b[a]+=u[i]*z.p[a]*z[k]; for (let s=0;s<3;s++) A[a][s]+=u[i]*z.p[a]*z.p[s]; } }); c=solve3(A,b)||c; u=pts.map(z=>z.w/(1+((sum(z.p.map((v,a)=>v*c[a]))-z[k])/2)**2)); } return p=>bound(c[0]+c[1]*p[0]+c[2]*p[1]); }, fx=plane('x'), fy=plane('y');
       for (const e of E){ const p=pos(...e.t.c); e.x=fx(p); e.y=fy(p); } }
-    return {ph,M,R,tiles,V:R.map(x=>{ if (!x) return null; const s=new Float64Array(SETUPS.length).fill(-1e9); for (let i=0;i<G;i++) if (x.v[i]>s[GUESS[i][2]]) s[GUESS[i][2]]=x.v[i]; const top=Math.max(...s); return s.map(v=>Math.max(-60,v-top)); })};
+    const haze=R.map(()=>new Uint8Array(SETUPS.length));      // der Schleier, mit dem jede Lesung am besten passt (nur der teuer bezahlte ohne Anschlag)
+    return {ph,M,R,tiles,haze,V:R.map((x,n)=>{ if (!x) return null; const s=new Float64Array(SETUPS.length).fill(-1e9); for (let i=0;i<G;i++){ const k=GUESS[i][2]; if (x.v[i]>s[k]){ s[k]=x.v[i]; haze[n][k]=x.haze[i]; } } const top=Math.max(...s); return s.map(v=>Math.max(-60,v-top)); })};
   }
   return {see,chart,view,ALL,O,N,Q,X,Y,TURNS,BACK,GUESS,RANGE};
 })();
@@ -513,14 +517,14 @@ function mates(H,Q){                                      // Q: je Plättchen, w
     const v=setups(l.map(h=>{ if (h.n<4) return null; const l=[0,0,0,0,0]; for (let q=0;q<h.j.length;q++){ const j=h.j[q]; let b=.5; for (let c=0;c<5;c++) b+=Math.max(0,D[c][j]); b*=30/(all+200); for (let c=0;c<5;c++) l[c]+=h.w[q]/h.n*Math.log((Math.max(0,D[c][j])+b)/(Math.max(0,many[c])+30)); } return below(l,3).map((v,c)=>v*know[c]*Math.min(1,h.n/16)); })); put(i,1); return v; });
 }
 // ---- Licht, zweiter Anlauf: Ist das Raster gefunden, wird das Licht noch einmal genauer bestimmt, mit vier Dingen, die der schnelle erste Anlauf nicht kennt.
-// 1. Der Aufdruck nennt das Tier ohne Farbe. Jede klar bedruckte Scheibe ist damit eine Farbtafel: So muss sie auf jedem Foto aussehen.
+// 1. Der Aufdruck nennt das Tier ohne Farbe. Jede klar bedruckte Scheibe ist damit eine Farbtafel: So muss sie auf jedem Foto aussehen. (Nicht, wenn aus ihr ein Schatten herausgerechnet wurde: Die Seiten daneben sind noch dunkel.)
 // 2. Sättigung: Manche Handys machen Farben kräftiger. Das ist kein Lichtstich, verschiebt aber alle Farbtöne nach außen.
 // 3. Örtliches Licht: Schatten und Lichtkegel haben Ränder, ein gleichmäßiger Verlauf über das Brett fängt sie nicht ein. Je Plättchen eine eigene Helligkeit; Nachbarn haben meist dieselbe, dürfen aber springen (ein Sprung kostet immer gleich viel).
 // 4. Farbverlauf: Fenster links, Lampe rechts. Ohne ihn wurde bei Mischlicht auf der einen Seite des Bretts Prärie zu Feuchtgebiet.
 // from, to, step: probierte Helligkeiten je Plättchen; cap, disc, near, reach, far: was eine unpassende Farbe, eine Scheibe, ein Sprung zum Nachbarn und ein Abstand vom Mittel kosten; tile, wood: Gewicht von Seiten und Scheiben beim gemeinsamen Licht; sd: übliche Streuung der elf Werte
 const SHADE={from:-.9,to:1.2,step:.1,land:.4,cap:2,disc:1,near:2.5,reach:.35,far:1,turns:20,loops:2,tile:.33,sd:[.15,.35,.8,.3,.3,.12,.12,.15,.15,.25,.25],wood:.6};
 function daylight({B,L,list},G){
-  const E=[0,1,2,3,4,5], seen=list.map(x=>{ const m=MIDS(x.t.s), d=x.d&&x.p[0]<.5?x.d.r.m:null, art=d?x.v||motif.see(B,x.d.r):[], who=art.indexOf(Math.max(...art)), clear=!!d&&art[who]>=CLEAR[0]&&art[who]-Math.max(...art.filter((_,j)=>j!==who))>=CLEAR[1]; return {m,d,who:clear?who:-1,x:x.t.x,y:x.t.y}; });
+  const E=[0,1,2,3,4,5], seen=list.map(x=>{ const m=MIDS(x.t.s), d=x.d&&!x.d.lit&&x.p[0]<.5?x.d.r.m:null, art=d?x.v||motif.see(B,x.d.r):[], who=art.indexOf(Math.max(...art)), clear=!!d&&art[who]>=CLEAR[0]&&art[who]-Math.max(...art.filter((_,j)=>j!==who))>=CLEAR[1]; return {m,d,who:clear?who:-1,x:x.t.x,y:x.t.y}; });
   const mu=Float64Array.from(G.flatMap(m=>m[0])), sd=Float64Array.from(G.flatMap(m=>m[1])), ln=sd.map(Math.log), f=new Float64Array(3), T=new Float64Array(30);
   const see=(p,g)=>{ const r=rise(p[0],p[1],p[2],L.o.red)*g[0]+3, q=p[1]*g[1]+3, b=p[2]*g[2]+3, l=(r+q+b)/3, c=g[3]; f[0]=(r-q)/l*c; f[1]=((r+q)/2-b)/l*c; f[2]=Math.log(l/255); }, fits=c=>{ let s=0; for (let i=0,k=c*3;i<3;i++,k++){ const d=(f[i]-mu[k])/sd[k]; s-=Math.min(9,.5*d*d)+ln[k]; } return s; };
   const landOf=(t,g)=>{ let any=false; for (let e=0;e<6;e++) if (t.m[e]){ any=true; see(t.m[e],g); for (let c=0;c<5;c++) T[e*5+c]=fits(c); } if (!any) return 0; let top=-1e9; for (const S of SIDES){ let v=S[0]===S[1]&&S[1]===S[2]&&S[2]===S[3]?.6:0; for (let e=0;e<6;e++) if (t.m[e]) v+=T[e*5+S[e]]; if (v>top) top=v; } return top; };
@@ -587,7 +591,7 @@ function woven(F,Q){                                     // Gaußsches Urteil je
 }
 function inverse(M){ const n=M.length, A=M.map((r,i)=>[...r,...Array.from({length:n},(_,j)=>+(i===j))]); for (let c=0;c<n;c++){ let p=c; for (let i=c+1;i<n;i++) if (Math.abs(A[i][c])>Math.abs(A[p][c])) p=i; [A[c],A[p]]=[A[p],A[c]]; const d=A[c][c]; for (let j=c;j<2*n;j++) A[c][j]/=d; for (let i=0;i<n;i++) if (i!==c){ const f=A[i][c]; if (f) for (let j=c;j<2*n;j++) A[i][j]-=f*A[c][j]; } } return A.map(r=>r.slice(n)); }
 function paper(M,{B,L,list},cov,rest,tell){              // der Aufdruck als Zeuge; null, wenn er zu diesem Foto nichts taugt
-  const V=art.see(B,list.map(x=>{ const [px,py]=pos(...x.c), [i,j]=B.at(px,py); return {c:x.c,i,j,g:gain(L.o,x.t.x,x.t.y),cov:cov.map(r=>[r[0]-px,r[1]-py,r[2]]).filter(c=>Math.hypot(c[0],c[1])<1.7)}; }),M.print,null,tell)?.V; if (!V) return null;
+  const see=art.see(B,list.map(x=>{ const [px,py]=pos(...x.c), [i,j]=B.at(px,py); return {c:x.c,i,j,g:gain(L.o,x.t.x,x.t.y),cov:cov.map(r=>[r[0]-px,r[1]-py,r[2]]).filter(c=>Math.hypot(c[0],c[1])<1.7)}; }),M.print,null,tell), V=see?.V; if (!V) return null; V.haze=see.haze;
   let yes=0, all=0; rest.forEach((z,i)=>{ const v=V[i], b=z.indexOf(Math.max(...z)); if (!v||lead(z,b)<2) return; all++; if (v[b]===0) yes++; }); return all>4&&yes>=all*CARE.same?V:null;
 }
 function careful(M,{B,L,list},tell=()=>{}){                // setzt best, land und good[0] jedes Plättchens neu; tell meldet den Fortschritt (0 bis 1)
@@ -600,17 +604,18 @@ function careful(M,{B,L,list},tell=()=>{}){                // setzt best, land u
   const H=list.map(x=>cubes(x.t,L.o)), line=seen.map(s=>SETUPS.map(([a,b,r])=>a===b?CARE.pure:CARE.split*s.gap[r%3])), base=seen.map((s,i)=>line[i].map((v,k)=>v+CARE.net*mean(s.net.map(n=>n[k])))), A=M.print?paper(M,{B,L,list},cov,base,f=>tell(.5+.42*f)):null, rest=base.map((z,i)=>A?.[i]?z.map((v,s)=>v+CARE.art*A[i][s]):z);
   let Z=rest, W; const post=()=>Z.map((z,i)=>{ const q=new Float64Array(30); chance(z).forEach((w,s)=>{ if (w>1e-3) for (const e of E) q[e*5+SIDES[s][e]]+=w*list[i].own; }); return q; });
   for (let r=0;r<CARE.rounds;r++){ W=mates(H,post()); Z=rest.map((z,i)=>z.map((v,s)=>v+CARE.dots*W[i][s])); tell(.92+.01*(r+1)); }      // lesen, daraus die Farben des Fotos lernen, neu lesen
-  const T=woven(weave({B,L,list},cov,seat,veil),post()); Z=Z.map((z,i)=>z.map((v,s)=>v+CARE.weave*T[i][s]));
+  // Liegt nach dem Druck auf der führenden Lesung ein Schleier, muss er auch vor dem Vergleich der Struktur weg: Weißes Licht dämpft die Körnung, und blasser Wald sieht dann so ruhig aus wie Gebirge. Wer so gelesen wurde, gilt unten auch als Plättchen im Schleier (fog)
+  const haze=Z.map((z,i)=>A?.haze[i][z.indexOf(Math.max(...z))]||0), T=woven(weave({B,L,list},cov,seat,veil.map((v,i)=>v.map(a=>Math.max(a,haze[i])))),post()); Z=Z.map((z,i)=>z.map((v,s)=>v+CARE.weave*T[i][s]));
   // Eine Spiegelung hört nicht an der Plättchenkante auf, darum zählen überstrahlte Nachbarn halb mit
   const hot=new Map(list.map(x=>[x.k,x.hot])), glare=list.map(x=>Math.min(1,3*Math.max(x.hot,...DIRS.map(([q,r])=>(hot.get(key(x.c[0]+q,x.c[1]+r))||0)/2)))), limit=(M.limit||[.9])[0], cap=(v,m=2)=>m*Math.tanh(v/m), {clear:c,dim:d}=TRUST;
-  list.forEach((x,i)=>{ const z=Z[i], b=z.indexOf(Math.max(...z)), nets=seen[i].net.map(n=>CARE.net*lead(n,b)), net=mean(nets), photo=CARE.dots*lead(W[i],b), half=lead(line[i],b), print=A?.[i]?CARE.art*lead(A[i],b):0, grain=CARE.weave*lead(T[i],b), fog=Math.min(1,Math.max(...veil[i])/60), hid=6-x.t.n, one=+(SETUPS[b][0]===SETUPS[b][1]), was=x.good[0], early=was<TRUST.early;
+  list.forEach((x,i)=>{ const z=Z[i], b=z.indexOf(Math.max(...z)), nets=seen[i].net.map(n=>CARE.net*lead(n,b)), net=mean(nets), photo=CARE.dots*lead(W[i],b), half=lead(line[i],b), print=A?.[i]?CARE.art*lead(A[i],b):0, grain=CARE.weave*lead(T[i],b), fog=Math.min(1,Math.max(A?.haze[i][b]||0,...veil[i])/60), hid=6-x.t.n, one=+(SETUPS[b][0]===SETUPS[b][1]), was=x.good[0], early=was<TRUST.early;
     const both=cap(net)+cap(photo), ink=Math.max(-3,cap(print,3)), against=[nets[0],photo,print,grain+TRUST.rough].filter(v=>v<=0).length, dull=Math.max(glare[i],fog)<TRUST.bright;
     const sure=dull?c[0]+c[1]*both+c[2]*ink+c[3]*(cap(half)+Math.max(-1,cap(grain,1.5)))-c[4]*one*hid:d[0]+d[1]*both+d[2]*cap(half)+(grain>0?cap(d[3]*grain):Math.max(-4,d[3]*grain))-d[4]*glare[i]-d[5]*fog-d[6]*one-early;
     const doubt=against>1||against&&early||nets[1]<=0||both+ink<TRUST.least||one&&hid&&(half<-.3||grain<-.8);
     x.best=b; x.land=chance(z.map(v=>v*.4)).map((v,s)=>[v,s]).sort((a,b)=>b[0]-a[0]).slice(0,3); x.good[0]=Math.min(1/(1+Math.exp(-sure)*(1/limit-1)),doubt?.5:1); x.old=null; });
   tell(1);
 }
-// ---- Scheibe oder nur Aufdruck? Zwei Formen, die einander ausschließen und beide nichts über Tierfarben wissen müssen.
+// ---- Scheibe oder nur Aufdruck? Zwei Formen, die einander ausschließen und beide nichts über Tierfarben wissen müssen (danach fragt erst alien, weiter unten).
 // Holzscheibe: ein Kreis aus einer Farbe, die sich höchstens gleichmäßig ändert (Licht, Spiegelung: eine schiefe Ebene je Farbkanal), und ringsum hört diese Farbe auf. Aufgedrucktes Tier und Maserung sind Ausreißer.
 // Drucksymbole: Auf jedem Plättchen sind ein, zwei oder drei kleine Kreise an festen Stellen aufgedruckt. Sind sie zu sehen, liegt keine Scheibe darauf.
 const calm=B=>{ const {w,h}=B; let s=B.d; const q=new Uint16Array(w*h*3); for (let t=0;t<2;t++){ const o=new Uint8Array(w*h*3);      // zweimal 3x3 gemittelt: Rauschen und Maserung weg, Kanten bleiben
@@ -642,26 +647,81 @@ function dot({d,on,w,h},i,j,P){                           // ein kleiner Kreis: 
   const r=byte(d,SR,n*2,0), g=byte(d,SR,n*2,1), b=byte(d,SR,n*2,2), L=(r+g+b)/3+40, far=k=>Math.sqrt((d[k]-r)**2+(d[k+1]-g)**2+(d[k+2]-b)**2)/L; let s=0; for (let k=0;k<n;k++) s+=clip((.3-far(SK[k*4]))/.2,0,1)*Math.min(1,Math.min(far(SK[k*4+2]),far(SK[k*4+3]))/.3); return s/n; }
 function icons(B,x,y){                                    // beste Anordnung der aufgedruckten Kreise: {v: 0 bis 1}
   const [ci,cj]=B.at(x,y); let v=-1; SPOTS.forEach(l=>{ for (let b=-5;b<=5;b++) for (let a=-5;a<=5;a++){ if (a*a+b*b>27) continue; let s=0, n=0; for (const P of l){ const k=dot(B,ci+a*2,cj+b*2,P); if (k<0){ n=0; break; } s+=k*P.length; n+=P.length; } if (!n) continue; s=s/n-.3*Math.hypot(a,b)/S; if (s>v) v=s; } }); return {v}; }
+// ---- Harte Schattenkante quer über ein Feld: Der Schatten von Hand, Handy oder Lampe teilt es in hell und dunkel, und aus der einfarbigen Scheibe werden zwei Hälften. wood(), der Aufdruckvergleich und das Farbnetz erkennen sie dann nicht mehr.
+// Ein Schatten macht aber vor nichts halt: Entlang einer Geraden springt die Helligkeit überall um denselben Faktor, auf der Scheibe, auf dem Plättchen und daneben, und der Farbton bleibt. Was gedruckt ist, tut das nicht, dort wechselt an jeder Stelle etwas anderes.
+// cast sucht diese Gerade, relight rechnet den Sprung heraus. Danach wird das Feld noch einmal ganz normal gelesen, und jede Deutung (Scheibe oder Drucksymbole) darf die Lesart nehmen, die besser zu ihr passt.
+// ways, far: so viele Richtungen, so weit neben der Mitte (Bildpunkte); gap: halber Abstand der verglichenen Punkte, der Halbschatten liegt dazwischen; soft: halbe Breite des Halbschattens; tol: erlaubte Abweichung durch Maserung; least: kleinster Sprung (log); tint: so weit darf der Farbton abweichen;
+// need: Anteil der Punktpaare, die der Sprung erklärt und gleiches Licht nicht (ohne Schatten bei 99 von 100 Feldern unter .41; ein Fehlalarm kostet nur eine zweite Lesart); cost: Abzug für die zusätzliche Freiheit, in derselben Währung wie BEAST
+const CAST={ways:24,far:18,gap:5,soft:3,tol:.25,least:.2,tint:1.18,need:.38,cost:1};
+const ALONG=Array.from({length:29},(_,i)=>3*i-42), CASTS=Array.from({length:CAST.ways},(_,a)=>{ const w=a*Math.PI/CAST.ways, nx=Math.cos(w), ny=Math.sin(w); return Array.from({length:CAST.far+1},(_,i)=>{ const o=2*i-CAST.far; return {nx,ny,o,P:Int32Array.from(ALONG.flatMap(t=>[-CAST.gap,CAST.gap].flatMap(g=>[Math.round((o+g)*nx-t*ny),Math.round((o+g)*ny+t*nx)])))}; }); }).flat();
+const jump=(d,a,b,k)=>{ let e=0, f=0, l=0; for (let c=0;c<3;c++){ const p=d[a+c], q=d[b+c]; e+=(p*k-q)**2; f+=(p-q)**2; l+=p+q; } l=(l/6+15)*CAST.tol; l*=l; return 1/(1+(e/l)**2)-1/(1+(f/l)**2); };      // a hell, b dunkel: wie viel besser erklärt der Faktor k das Paar als gleiches Licht?
+function cast({d,on,w,h},i,j){                            // deutlichste Schattenkante nahe dem Bildpunkt i,j oder null
+  let best=null; const N=ALONG.length, A=new Int32Array(N), Z=new Int32Array(N), q=new Float64Array(N), lum=k=>d[k]+d[k+1]+d[k+2]+30;
+  for (const {nx,ny,o,P} of CASTS){ let m=0; for (let k=0;k<N*4;k+=4){ const x=i+P[k], y=j+P[k+1], u=i+P[k+2], v=j+P[k+3], a=y*w+x, b=v*w+u; if (x<0||y<0||u<0||v<0||x>=w||u>=w||y>=h||v>=h||!on[a]||!on[b]) continue; A[m]=a*3; Z[m]=b*3; q[m++]=Math.log(lum(a*3)/lum(b*3)); }
+    if (m<N*.6) continue; const s=q.slice(0,m).sort();
+    for (const g of [s[m>>2],s[m>>1],s[3*m>>2]]){ if (Math.abs(g)<CAST.least) continue; const k=Math.exp(-Math.abs(g)), [H,L]=g>0?[A,Z]:[Z,A]; let v=0; for (let n=0;n<m;n++) v+=jump(d,H[n],L[n],k); v/=m; if (v>CAST.need&&(!best||v>best.v)) best={v,k,nx:g>0?nx:-nx,ny:g>0?ny:-ny,o:g>0?o:-o,i,j}; } }
+  return best;                                            // nx, ny zeigt ins Dunkle, o: Abstand der Kante von i,j in dieser Richtung
+}
+function relight(B,{k,nx,ny,o,i,j}){                      // dasselbe Brett, aber rund um das Feld die dunkle Seite so hell wie die helle. Wie viel jeder Farbkanal verliert, zeigen die Punktpaare selbst: Im Schatten bleibt oft das Licht einer zweiten, anders gefärbten Lampe
+  const {d,on,w,h}=B, D=d.slice(), H=[1,1,1], L=[1,1,1], at=(n,t)=>{ const x=Math.round(i+n*nx-t*ny), y=Math.round(j+n*ny+t*nx), q=y*w+x; return x<0||y<0||x>=w||y>=h||!on[q]?-1:q*3; };
+  for (const t of ALONG){ const a=at(o-CAST.gap,t), b=at(o+CAST.gap,t), u=a<0||b<0?0:jump(d,a,b,k); if (u>0) for (let c=0;c<3;c++){ H[c]+=u*d[a+c]; L[c]+=u*d[b+c]; } }
+  const all=sum(L)/sum(H), lose=L.map((v,c)=>1-clip(v/H[c],all/CAST.tint,all*CAST.tint)), R=Math.round(1.3*S);
+  for (let y=Math.max(0,j-R);y<=Math.min(h-1,j+R);y++) for (let x=Math.max(0,i-R);x<=Math.min(w-1,i+R);x++){ const s=clip(.5+((x-i)*nx+(y-j)*ny-o)/2/CAST.soft,0,1), q=(y*w+x)*3; if (s) for (let c=0;c<3;c++) D[q+c]=Math.min(255,d[q+c]/(1-s*lose[c])); }
+  return {...B,d:D};
+}
 // Zu jedem Feld und seinen Nachbarn: Liegt eine Scheibe darauf, wo genau, und welches Tier ist es? Vier Zeugen: der Rand der Scheibe, die Drucksymbole des leeren Plättchens, der Aufdruck der Scheibe und zuletzt die Farbe.
-// edge, icon, off, art, zero: Gewichte für „Scheibe“ (über null) gegen „leer“, angepasst an 9 Fotos in 23 Abwandlungen, geprüft an der jeweils ausgelassenen Runde. print, tint: wie viel Aufdruck und Farbnetz beim Tier zählen. sure, alone: So deutlich muss es sein, wenn das Farbnetz dasselbe sagt und wenn nicht. mute: und so deutlich, wenn weder Scheibe noch Drucksymbole gut zu sehen sind. deny: … und das Farbnetz sogar eine Scheibe meldet, dann wird praktisch immer gefragt. poor: Passt das Raster schlechter, wird es noch einmal neu gelegt.
-const BEAST={edge:15.3,icon:16.6,off:5.9,art:6.4,zero:8.6,print:25,tint:.75,sure:1,alone:2,mute:3,deny:7,poor:-.45};
+// edge, icon, off, art, zero: Gewichte für „Scheibe“ (über null) gegen „leer“, angepasst an 9 Fotos in 23 Abwandlungen, geprüft an der jeweils ausgelassenen Runde. hue, odd: Gewicht für einen Farbton, den kein Tier hat (alien), ab wann er zählt und wie viel er höchstens kostet; gewählt an denselben 9 Fotos, bestätigt an 11 anderen. print, tint: wie viel Aufdruck und Farbnetz beim Tier zählen. sure, alone: So deutlich muss es sein, wenn das Farbnetz dasselbe sagt und wenn nicht. mute: und so deutlich, wenn weder Scheibe noch Drucksymbole gut zu sehen sind. deny: … und das Farbnetz sogar eine Scheibe meldet, dann wird praktisch immer gefragt. poor: Passt das Raster schlechter, wird es noch einmal neu gelegt.
+const BEAST={edge:15.3,icon:16.6,off:5.9,art:6.4,zero:8.6,hue:5,odd:1.2,most:6,print:25,tint:.75,sure:1,alone:2,mute:3,deny:7,poor:-.45};
 const over=(v,a)=>Math.max(0,v-a), best2=v=>{ const a=v.indexOf(Math.max(...v)); return [a,v[a],v[a]-Math.max(...v.filter((_,j)=>j!==a))]; };
+const rate=(B,d,u,v,none)=>{ const V=motif.see(B,d), [,top,gap]=best2(V); return {...d,V,clear:top>.45&&gap>.12,at:[d.x-u,d.y-v],z:BEAST.edge*d.rim-BEAST.icon*over(none,.6)+BEAST.art*(over(top,.5)+over(gap,.1))-BEAST.zero}; };
+const aside=(d,lean)=>{ d.off=Math.hypot(d.at[0]-lean[0],d.at[1]-lean[1]); d.z-=BEAST.off*d.off; return d; }, ranked=s=>{ for (const d of s.disks) d.clear=d.clear&&d.z>0; s.disks.sort((a,b)=>b.z-a.z); };
 function survey({B,cells,list,sure,R},tell){        // je Feld: mögliche Scheiben (beste zuerst) und die Drucksymbole. Stimmt die Zahl der Plättchen nicht oder passt das Raster schlecht, auch auf den Nachbarfeldern
   const soft=calm(B), out=new Map(), all=[], field=[...cells,...(list.length===23&&sure>BEAST.poor?[]:around(cells,1))]; for (const [n,c] of field.entries()){ if (n%4===0) tell?.(n/field.length); const [u,v]=pos(...c), {v:none}=icons(soft,u,v), disks=[];
-    for (const d of plates(soft,u,v,R)){ const V=motif.see(B,d), [,top,gap]=best2(V), at=[d.x-u,d.y-v], z=BEAST.edge*d.rim-BEAST.icon*over(none,.6)+BEAST.art*(over(top,.5)+over(gap,.1))-BEAST.zero; disks.push({...d,V,clear:top>.45&&gap>.12,at,z}); if (z>4&&Math.hypot(...at)<.35) break; }      // eine deutliche Scheibe mitten auf dem Feld genügt
+    for (const p of plates(soft,u,v,R)){ const d=rate(B,p,u,v,none); disks.push(d); if (d.z>4&&Math.hypot(...d.at)<.35) break; }      // eine deutliche Scheibe mitten auf dem Feld genügt
     out.set(key(...c),{c,none,disks}); }
   // von der Seite gesehen wirken alle Scheiben in dieselbe Richtung verschoben: das zählt nicht als „liegt nicht in der Mitte“
   for (const s of out.values()) for (const d of s.disks) if (d.clear&&d.z>3) all.push(d.at); const lean=all.length>4?[0,1].map(i=>.8*median(all.map(a=>a[i]))):[0,0];
-  for (const s of out.values()){ for (const d of s.disks){ d.off=Math.hypot(d.at[0]-lean[0],d.at[1]-lean[1]); d.z-=BEAST.off*d.off; d.clear=d.clear&&d.z>0; } s.disks.sort((a,b)=>b.z-a.z); } return out;
+  for (const s of out.values()){ s.lean=lean; for (const d of s.disks) aside(d,lean); ranked(s); } return out;
+}
+// ---- Grelles Licht: Steht das Raster fest, wird jedes Feld noch einmal mit zwei Fragen angesehen, die auch unter einer Spiegelung etwas taugen. Erst hier, damit sich am Raster nichts ändert: Dafür ist ein überstrahlter Aufdruck ein ebenso guter Anker wie eine Scheibe.
+// 1. Eine Spiegelung legt Licht über alles, und die Drucksymbole heben sich kaum noch ab. Auf jedem Fleck von der Größe eines Symbols gibt es aber etwas Dunkles (Tierbild, Umriss, Schatten im Druck). Wie hell selbst das noch ist, verrät die Stärke des Schleiers genau dort.
+//    Abgezogen und gestreckt sind die Symbole wieder so deutlich wie ohne. Maßstab sind die Mitten aller Plättchen; on: liegt dort so viel mehr Licht als üblich (HAZE), dass der Blick lohnt?
+function unglare(B,cells){
+  const {d,on,w,h}=B, W=w+3>>2, H=h+3>>2, N=W*H, low=new Float32Array(N).fill(256), deep=new Float32Array(N).fill(256), map=new Float32Array(N), n=new Uint8Array(N);      // in Kästchen zu 4x4: das Dunkelste, dann das Dunkelste im Umkreis von 3 Kästchen, dann geglättet
+  const near=(r,f)=>{ for (let y=0,k=0;y<H;y++) for (let x=0;x<W;x++,k++) for (let b=Math.max(0,y-r);b<=Math.min(H-1,y+r);b++) for (let a=Math.max(0,x-r);a<=Math.min(W-1,x+r);a++) if ((a-x)**2+(b-y)**2<=r*r+1) f(k,b*W+a); };
+  for (let y=0,k=0;y<h;y++) for (let x=0;x<w;x++,k++) if (on[k]){ const v=Math.min(d[k*3],d[k*3+1],d[k*3+2]), q=(y>>2)*W+(x>>2); if (v<low[q]) low[q]=v; }
+  near(3,(k,q)=>{ if (low[q]<deep[k]) deep[k]=low[q]; }); near(2,(k,q)=>{ if (deep[q]<256){ map[k]+=deep[q]; n[k]++; } }); for (let k=0;k<N;k++) map[k]/=n[k]||1;
+  const at=c=>{ const [i,j]=B.at(...pos(...c)); return i<0||j<0||i>=w||j>=h?0:map[(j>>2)*W+(i>>2)]; }, base=median(cells.map(at)), free=Math.max(base*HAZE.times,base+HAZE.from); let o=null;
+  return {on:c=>at(c)>free,get B(){ if (!o){ o=new Uint8ClampedArray(d.length); for (let y=0,k=0;y<h;y++) for (let x=0;x<w;x++) for (let v=clip(map[(y>>2)*W+(x>>2)]-base,0,HAZE.most), f=255/(255-v), e=k+3;k<e;k++) o[k]=(d[k]-v)*f; } return {...B,d:o}; }};
+}
+// 2. Hat überhaupt ein Tier diesen Farbton? Ein Schleier macht eine Farbe blasser, Schatten dunkler, manches Handy kräftiger. Das alles ändert nur, wie weit sie vom Grau weg ist, nie die Richtung. Zeigt sie in keine Richtung, in der ein Tier liegt (gelbgrün etwa), ist es Aufdruck und keine Scheibe.
+//    Ergebnis: Winkelabstand zum nächsten Tier in üblichen Streuungen. Fast weiße Farben haben keine Richtung (18: auf sechs Stufen je Kanal ist die Farbe ungewiss), und ein übergelaufener Kanal war vielleicht viel heller: Dann gilt, was am ehesten für eine Scheibe spricht
+const MORE=[1,1.25,1.6], rays=G=>G.slice(5).map(([[a,b],[s,t]])=>{ const l=Math.hypot(a,b); return [a/l,b/l,Math.hypot(s*b,t*a)/l/l]; });
+function alien(m,g,R){
+  let best=9; const up=v=>v<245?[1]:MORE, blur=18/sum(m); for (const r of up(m[0])) for (const q of up(m[1])) for (const b of up(m[2])){ const [x,y]=color([m[0]*r,m[1]*q,m[2]*b],g), c=Math.hypot(x,y); for (const [u,v,s] of R) best=Math.min(best,(x*u+y*v>0?Math.abs(x*v-y*u):c)/Math.hypot(blur,s*c)); }
+  return best;
+}
+// strange: Abzug für eine Scheibe, deren Farbton zu keinem Tier passt. Das Licht ist hier erst grob bekannt, darum entscheidet er nie allein: Wäre es ohne ihn eine Scheibe, fragt settle nach (d.odd)
+const strange=(M,{B,L})=>{ const at=spot(B), R=rays(M.gauss); return d=>{ d.odd=Math.min(BEAST.most,BEAST.hue*over(alien(d.m,gain(L.o,...at(d.x,d.y)),R),BEAST.odd)); d.z-=d.odd; return d; }; };
+// under: die Drucksymbole im besseren der beiden Blicke. Wie deutlich es ohne Nachfrage sein muss, richtet sich immer nach dem ersten (none), auch wenn unshade später noch deutlichere findet
+function inspect(M,top,seen){
+  const o=unglare(calm(top.B),top.cells), odd=strange(M,top); for (const s of seen.values()){ s.under=Math.max(s.none,o.on(s.c)?icons(o.B,...pos(...s.c)).v:-1); for (const d of s.disks) odd(d).z-=BEAST.icon*(over(s.under,.6)-over(s.none,.6)); ranked(s); } return seen;
+}
+// Danach: Wo ein Feld noch nicht klar ist, nach einer Schattenkante suchen (höchstens zwei, Hand und Lampe werfen gern doppelte) und es ohne sie noch einmal lesen. lit: die Kanten, ohne die diese Scheibe gelesen wurde (nicht das ganze Brett, auf einem Handy wäre das zu viel Speicher)
+function unshade(M,top,seen,tell){
+  const {B,R,list}=top, soft=calm(B), odd=strange(M,top); for (const [n,{k}] of list.entries()){ tell?.(n/list.length); const s=seen.get(k), [u,v]=pos(...s.c), lit=[]; let even=soft;
+    for (let t=1;t<3&&s.under<.75&&!s.disks.some(d=>d.clear&&d.z>4);t++){ const edge=cast(even,...B.at(u,v)); if (!edge) break; lit.push(edge); even=relight(even,edge);
+      const C=lit.reduce((B,e)=>relight(B,e),B), under=Math.max(s.under,icons(even,u,v).v-t*CAST.cost/BEAST.icon); for (const d of s.disks) d.z-=BEAST.icon*(over(under,.6)-over(s.under,.6)); s.under=under;
+      for (const p of plates(even,u,v,R)){ const d=odd(aside(rate(C,p,u,v,under),s.lean)); s.disks.push({...d,z:d.z-t*CAST.cost,lit:lit.slice()}); } ranked(s); } }
 }
 const held=s=>!!s.disks[0]?.clear||s.none>.75;            // hier liegt sicher ein Plättchen
 const pale=(B,c)=>{ const [i,j]=B.at(...pos(...c)); let n=0, w=0; for (let a=0;a<GU.length;a++){ const x=i+GU[a], y=j+GV[a], k=y*B.w+x; if (x<0||y<0||x>=B.w||y>=B.h||!B.on[k]) continue; n++; if (blown(B.d,k)) w++; } return n>120?w/n:0; };      // so viel vom Feld ist überstrahlt
-// Übersehene Plättchen: Eine Scheibe mit deutlichem Tierbild oder gut sichtbare Drucksymbole gibt es nur auf einem Plättchen (auf 4800 Tischfeldern der Prüffotos kein einziges Mal). Liegt so etwas genau neben dem Brett, gehört das Feld dazu. Es wird trotzdem nachgefragt.
+// Übersehene Plättchen: Eine Scheibe mit deutlichem Tierbild oder gut sichtbare Drucksymbole gibt es nur auf einem Plättchen (auf 4800 Tischfeldern der Prüffotos kein einziges Mal; im zweiten Blick, under, kommt Tisch nie über .65, ein leeres Plättchen unter grellem Licht meist über .7). Liegt so etwas genau neben dem Brett, gehört das Feld dazu. Es wird trotzdem nachgefragt.
 // Und was so überstrahlt ist, dass man Tisch und Plättchen nicht unterscheiden kann, wird lieber gefragt als verschwiegen, solange Plättchen fehlen.
 function strays({B,cells},seen){
   const has=new Set(cells.map(c=>key(...c))), next=c=>DIRS.filter(d=>has.has(key(c[0]+d[0],c[1]+d[1]))).length, out=[];
   const spot=[...seen.values()].filter(s=>!has.has(key(...s.c))&&pale(B,s.c)>.4), few=spot.length<6;      // eine Spiegelung ist ein Fleck. Ist der halbe Tisch überstrahlt, sagt das nichts
-  for (;has.size<23;){ let top=null; for (const {c,none,disks} of seen.values()){ if (has.has(key(...c))) continue; const n=next(c); if (!n) continue; const v=(held({none,disks})?3:0)+(few&&n>2&&spot.some(s=>s.c===c)?1:0)+n*.01; if (v>1&&(!top||v>top.v)) top={v,c}; } if (!top) break; has.add(key(...top.c)); out.push(top.c); }
+  for (;has.size<23;){ let top=null; for (const {c,none,under,disks} of seen.values()){ if (has.has(key(...c))) continue; const n=next(c); if (!n) continue; const v=(held({none,disks})||under>.7?3:0)+(few&&n>2&&spot.some(s=>s.c===c)?1:0)+n*.01; if (v>1&&(!top||v>top.v)) top={v,c}; } if (!top) break; has.add(key(...top.c)); out.push(top.c); }
   return out;
 }
 // Stimmt die Zahl der Plättchen nicht, liegt das Raster vielleicht schief (bei starker Schräge passt es nur auf einer Seite). Dann aus allen Scheiben, die jetzt zu sehen sind, ein neues Startraster legen
@@ -670,15 +730,15 @@ function regrid(top,seen){
   if (P.length<6) return null; const mid=pos(...top.cells[top.cells.length>>1]), g=lattice(P.map(p=>[p[0],p[1]]),sum(axes(top.H,mid).len)/3); return g&&g.cells.length>5?{H:g.H,cells:g.cells}:null;
 }
 function settle(M,{B,R,L,list},seen){
-  const at=spot(B); for (const x of list){ const s=seen.get(x.k); x.none=s.none; x.disks=s.disks; const d=s.disks[0]; x.disk=d&&(!x.cut||d.full&&d.clear||s.none>.75)?d:null; if (held(s)) x.own=Math.max(x.own,.99); }
+  const at=spot(B); for (const x of list){ const s=seen.get(x.k); x.none=s.none; x.under=s.under; x.disks=s.disks; const d=s.disks[0]; x.disk=d&&(!x.cut||d.full&&d.clear||s.under>.75)?d:null; if (held(s)) x.own=Math.max(x.own,.99); }
   // dieselbe Scheibe kann nur auf einem Feld liegen: Sie gehört dem, dessen Mitte näher ist
   for (let t=0;t<2;t++) for (const x of list) for (const y of list) if (x!==y&&x.disk&&y.disk&&x.disk.z>0&&Math.hypot(x.disk.x-y.disk.x,x.disk.y-y.disk.y)<.5&&x.disk.off>y.disk.off) x.disk=x.disks.find(d=>Math.hypot(d.x-y.disk.x,d.y-y.disk.y)>=.5)||null;
   const lie=[]; for (const x of list){ const s=x.disk; if (!s){ if (x.d&&x.p[0]<.5) lie.push(x.d.r); continue; }      // angeschnittene Felder: wie bisher
-    const old=x.p, was=x.beast; let r=null; if (s.z>0){ r=x.d&&Math.hypot(x.d.r.x-s.x,x.d.r.y-s.y)<.25?x.d.r:R.find(r=>r.p&&Math.hypot(r.x-s.x,r.y-s.y)<.25);
-      if (!r){ const p=probe(B,s.i,s.j); if (!p) continue; r=detail(B,p); const f=discFeat(r,gain(L.o,...at(r.x,r.y)),MIDS(x.t.s),M.gauss); r.f16=f; r.f=f.slice(0,3); r.p=r.raw=vote(M.disc,f).map(Math.exp); } }
+    const old=x.p, was=x.beast; let r=null; if (s.z>0){ r=s.lit?null:x.d&&Math.hypot(x.d.r.x-s.x,x.d.r.y-s.y)<.25?x.d.r:R.find(r=>r.p&&Math.hypot(r.x-s.x,r.y-s.y)<.25);
+      if (!r){ const C=(s.lit||[]).reduce((B,e)=>relight(B,e),B), p=probe(C,s.i,s.j); if (!p) continue; r=detail(C,p); const f=discFeat(r,gain(L.o,...at(r.x,r.y)),MIDS(x.t.s),M.gauss); r.f16=f; r.f=f.slice(0,3); r.p=r.raw=vote(M.disc,f).map(Math.exp); } }
     const net=r?.p||old, w=r?1-net[0]:0, l=s.V.map((v,i)=>BEAST.print*v+BEAST.tint*Math.log((w>1e-6?net[i+1]/w:.2)*w*.96+(1-w*.96)/5)), q=chance(l), yes=1/(1+Math.exp(-s.z)), a=q.indexOf(Math.max(...q));
-    x.v=s.V; x.sure=q[a]; x.p=[1-yes,...q.map(v=>v*yes)]; x.beast=s.z>0?a+1:0; x.d=r?{r,d:s.off}:null; const same=x.beast?net[a+1]>.8:was===0&&old[0]>.8,  need=x.beast?same?BEAST.sure:BEAST.alone:Math.max(same?BEAST.sure:BEAST.alone,(same?BEAST.mute:BEAST.deny)*clip((.65-x.none)*10,0,1));
-    x.good[1]=Math.min(1/(1+Math.exp(-2.5*(Math.abs(s.z)-need+1))),x.beast?q[a]:1); if (r) lie.push({x:s.x,y:s.y,r:s.r}); }
+    x.v=s.V; x.sure=q[a]; x.p=[1-yes,...q.map(v=>v*yes)]; x.beast=s.z>0?a+1:0; x.d=r?{r,d:s.off,lit:!!s.lit}:null; const same=x.beast?net[a+1]>.8:was===0&&old[0]>.8,  need=x.beast?same?BEAST.sure:BEAST.alone:Math.max(same?BEAST.sure:BEAST.alone,(same?BEAST.mute:BEAST.deny)*clip((.65-x.none)*10,0,1));
+    x.good[1]=Math.min(1/(1+Math.exp(-2.5*(Math.abs(s.z)-need+1))),x.beast?q[a]:x.disks.some(d=>d.z+d.odd>0)?.5:1); if (r) lie.push({x:s.x,y:s.y,r:s.r}); }
   const hotness=s=>{ let n=0, m=0; for (let i=0;i<240;i++) if (s.ok[i]){ n++; if (blown(s.p,i)) m++; } return m/(n||1); }, own=faces(B,list.map(x=>x.t),lie,L.bias,L.o,M);
   L.sure=lie; list.forEach((x,i)=>{ x.photo={t:x.t,hot:x.hot}; x.t=own[i]; x.hot=hotness(own[i].s); });      // photo: Das Urteil über das Foto bleibt beim ersten Blick
 }
@@ -687,14 +747,14 @@ function finish(img,M,top,E,step){
   let at=0; const tell=f=>{ if (f>at+.004){ at=f; step?.(f); } }; step?.(0); const again=top.list.length!==23||top.sure<=BEAST.poor, a=again?.16:.28, b=again?.4:.28, merit=(r,s)=>r.worth+r.list.filter(x=>held(s.get(x.k))).length; let seen=survey(top,f=>tell(a*f));
   // Passt das Raster nicht recht, bis zu dreimal neu legen. Auch über ein etwas schlechteres hinweg, oft hilft erst der übernächste Schritt; aber nicht, wenn es dabei ganz auseinanderfällt oder sich nichts mehr bewegt
   if (again) for (let t=0, r=top, s=seen;t<3&&(top.list.length!==23||top.sure<=BEAST.poor);t++){ const was=r, g=regrid(r,s), p=a+(b-a)*t/3; r=g&&attempt(img,M,g,E); if (!r) break; tell(p+.03); s=survey(r,f=>tell(p+.03+.05*f)); const gain=merit(r,s)-merit(top,seen); if (gain>1){ top=r; seen=s; } if (gain<-8||r.list.length===was.list.length&&twin(r,was)) break; }
-  const more=strays(top,seen); if (more.length){ top=judge(img,M,{...top,cells:[...top.cells,...more]}); seen=survey(top); const late=new Set(more.map(c=>key(...c))); for (const x of top.list) x.late=late.has(x.k); }      // late: nachträglich ergänzt, danach wird immer gefragt. Auch eine lose Scheibe auf dem Tisch sieht so aus
-  settle(M,top,seen); tell(b); careful(M,top,f=>tell(b+(1-b)*f)); return top;
+  const more=strays(top,inspect(M,top,seen)); if (more.length){ top=judge(img,M,{...top,cells:[...top.cells,...more]}); seen=inspect(M,top,survey(top)); const late=new Set(more.map(c=>key(...c))); for (const x of top.list) x.late=late.has(x.k); }      // late: nachträglich ergänzt, danach wird immer gefragt. Auch eine lose Scheibe auf dem Tisch sieht so aus
+  tell(b); unshade(M,top,seen,f=>tell(b+.04*f)); settle(M,top,seen); careful(M,top,f=>tell(b+(1-b)*f)); return top;
 }
 // Tischplatte weglassen: Helles, verwittertes Holz hat die Farben von Gebirge, und dann wirken Tischstücke am Rand wie Plättchen. Eine Landschaft hat aber nie mehr als 23, und auf jedem Plättchen liegt eine Scheibe oder es sind aufgedruckte Tiere zu sehen.
 // Darum erst ganz zum Schluss, wenn alles gelesen ist (so ändert sich an den übrigen Plättchen nichts): Was über 23 hinausgeht, als Gebirge gelesen wurde und weder Scheibe noch Aufdruck hat, fällt weg, das unsicherste zuerst und nur, solange die Landschaft in einem Stück bleibt.
 // Im Zweifel bleibt ein Feld: wenn es am Bildrand abgeschnitten oder überstrahlt ist oder etwas darauf liegen könnte. doubt: Was ohne Beleg übrig ist, könnte statt eines weggefallenen Felds der Tisch sein, dort wird gefragt.
 function tabletop({B,list,pt}){
-  const sure=x=>pt.get(x.k)??0, bare=x=>!held(x)&&x.none>=0&&x.none<.55&&!(x.disks[0]?.z>1.3)&&SIDES[x.best].filter(i=>HABITATS[i]==='M').length>2&&pale(B,x.c)<=.4, whole=l=>joined(l.map(x=>({c:x.c,pt:1}))).length===l.length, weak=list.filter(bare).sort((a,b)=>sure(a)-sure(b)), gone=new Set();
+  const sure=x=>pt.get(x.k)??0, bare=x=>!held(x)&&x.none>=0&&x.none<.55&&!(x.under>.75)&&!(x.disks[0]?.z>1.3)&&SIDES[x.best].filter(i=>HABITATS[i]==='M').length>2&&pale(B,x.c)<=.4, whole=l=>joined(l.map(x=>({c:x.c,pt:1}))).length===l.length, weak=list.filter(bare).sort((a,b)=>sure(a)-sure(b)), gone=new Set();
   for (let x;list.length>23&&(x=weak.find(x=>!gone.has(x)&&whole(list.filter(y=>y!==x))));){ list=list.filter(y=>y!==x); gone.add(x); }
   const top=Math.max(0,...[...gone].map(sure)); return {list,gone,doubt:new Set(gone.size?list.filter(x=>bare(x)||!held(x)&&sure(x)<top).map(x=>x.k):[])};
 }
