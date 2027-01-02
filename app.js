@@ -17,14 +17,14 @@ function draw(){
   if (align.grab) return;                                 // jemand zieht gerade am Raster: danach neu zeichnen
   if (stage){ Reveal.unmount(); stage=null; last=''; }
   document.body.classList.toggle('fixed',S.invite);
-  const html = S.view==='home'?home()+(S.invite?inviteBox():''):S.tab==='join'?bar(g)+joinPage(g):bar(g)+({cards:setup,lands,gate,result}[S.tab]||(g=>personPage(g,P())))(g)+(S.invite?inviteBox():'');
+  const html = (S.view==='home'?home()+(S.invite?inviteBox():''):S.tab==='join'?bar(g)+joinPage(g):bar(g)+({cards:setup,lands,gate,result}[S.tab]||(g=>personPage(g,P())))(g)+(S.invite?inviteBox():''))+Lobby.box(); Lobby.turn();
   if (html===last&&!($('#align')&&align.grid!==L(S.pid).grid)) return; last=html;
   const el=document.activeElement, at=el?.id, aim=el&&!at&&el.dataset?.act&&$('#app').contains(el)?`[data-act="${el.dataset.act}"][data-v="${CSS.escape(el.dataset.v||'')}"]`:'', win=$('#edit,.sheet')?.className, sel=el?.type==='text'?[el.selectionStart,el.selectionEnd]:null, typed=[...document.querySelectorAll('#app input[type=text]')].filter(e=>e.value!==e.defaultValue).map(e=>[e.id,e.value]), fold=(d,i)=>d.dataset.k||i, open=new Set([...document.querySelectorAll('#app details')].flatMap((d,i)=>d.open?[fold(d,i)]:[])), down=$('#edit')?.scrollTop;
-  $('#app').innerHTML=html; if (S.invite) for (const e of $('#app').children) e.inert=!e.matches('.veil'); const asked=$('[data-act=gone]')?.dataset.v; if (asked!==draw.asked){ draw.asked=asked; if (asked) S.askAt=Date.now(); else S.doneAt=Date.now(); scrollTo(0,0); }      // neue Nachfrage oder gerade die letzte beantwortet: Der zweite Tipp eines Doppeltipps trifft nichts, was noch niemand gesehen hat
+  $('#app').innerHTML=html; if (S.invite) for (const e of $('#app').children) e.inert=!e.matches('.veil,.klopf'); const asked=$('[data-act=gone]')?.dataset.v; if (asked!==draw.asked){ draw.asked=asked; if (asked) S.askAt=Date.now(); else S.doneAt=Date.now(); scrollTo(0,0); }      // neue Nachfrage oder gerade die letzte beantwortet: Der zweite Tipp eines Doppeltipps trifft nichts, was noch niemand gesehen hat
   const page=S.view+S.gid+S.tab+(S.tab==='person'?S.pid:'');
   if (page!==shown){ scrollTo(0,0); shown=page; }
   else { for (const [id,v] of typed){ const e=id&&document.getElementById(id); if (e&&(v||id===at)) e.value=v; } document.querySelectorAll('#app details').forEach((d,i)=>{ if (open.has(fold(d,i))) d.open=true; }); if (at){ const e=document.getElementById(at); e?.focus({preventScroll:true}); if (sel&&e?.setSelectionRange) try { e.setSelectionRange(...sel); } catch {} } else if (aim) $('#app '+aim)?.focus({preventScroll:true}); }
-  const box=$('#edit,.sheet'); if (box&&(!win||!box.contains(document.activeElement))&&!/^(INPUT)$/.test(document.activeElement?.tagName)) box.focus({preventScroll:true});   // geöffnetes Fenster bekommt den Fokus, auch für Tastatur und Vorlesen
+  const box=$('#edit,.sheet'); if (box&&(!win||!box.contains(document.activeElement))&&!document.activeElement?.closest('.klopf')&&!/^(INPUT)$/.test(document.activeElement?.tagName)) box.focus({preventScroll:true});   // geöffnetes Fenster bekommt den Fokus, auch für Tastatur und Vorlesen
   else if (!box&&win&&draw.from) $('#app '+draw.from)?.focus({preventScroll:true}); if (!box) draw.from=''; else if (!win) draw.from=aim||(at?'#'+CSS.escape(at):'');
   if (down!=null&&$('#edit')){ $('#edit').classList.add('still'); $('#edit').scrollTop=down; }
   if ($('#align')) align(P());
@@ -55,17 +55,24 @@ function copyText(t){ if (navigator.clipboard) return navigator.clipboard.writeT
 
 /* ---------- Bedienung ---------- */
 function edit(fn){ const p=P(), l=L(p.id); l.undo.push(copy(p.tiles)); if (l.undo.length>60) l.undo.shift(); fn(p,p.tiles.find(t=>key(t.q,t.r)===S.sel)); saveP(p); }
-const go = tab => { if (S.sel) closeEdit(); if (tab!=='gate') backOut(); if (tab==='gate'){ S.askAt=S.waitAt=Date.now(); setTimeout(draw,PATIENCE+100); } Object.assign(S,{tab,sel:null,ask:null,invite:false}); };
+const go = tab => { S.card=null; if (S.sel) closeEdit(); if (tab!=='gate') backOut(); if (tab==='gate'){ S.askAt=S.waitAt=Date.now(); setTimeout(draw,PATIENCE+100); } Object.assign(S,{tab,sel:null,ask:null,invite:false}); };
 function closeEdit(){ const p=P(), t=p?.tiles.find(t=>key(t.q,t.r)===S.sel); if (t&&!t.a){ p.tiles=p.tiles.filter(x=>x!==t); saveP(p); } else if (t?.hand&&t.check){ t.check=false; saveP(p); } S.sel=null; }   // versehentlich gesetztes, leeres Plättchen verschwindet wieder
 const twin = (g,name,not) => g.players.find(p=>p!==not&&p.name.trim().toLowerCase()===name.trim().toLowerCase());
 const several = v => v.split(/\s*[,;&+]\s*|\s+und\s+/i).map(x=>x.trim()).filter(Boolean);
 function seatAll(g,all){                                   // „Anna, Ben, Cem“ in einem Feld: alle dazusetzen
   const fresh=all.filter((x,i)=>!twin(g,x)&&all.findIndex(y=>y.toLowerCase()===x.toLowerCase())===i), fit=fresh.slice(0,4-g.players.length); fit.forEach((x,i)=>{ addPlayer(g,x).seat+=i; }); if (fit.length<fresh.length) say('Es passen nur vier Spieler an den Tisch.'); return fit.length>0; }
 function joinAs(name){                                    // liefert true, wenn der Name angenommen ist
-  const all=several(name); if (all.length>1){ let g=S.view==='home'?current():G()||current(); if (g&&running(g)){ say('Die Auflösung läuft schon. Neue Spieler gehen in der nächsten Partie.'); return false; } const neu=!g; g=g||newGame(); seatAll(g,all); enter(g); if (!g.players.some(p=>p.tiles.length)) S.tab='cards'; if (neu&&S.lan?.table) S.invite=true; return true; }
+  const all=several(name); if (all.length>1){ let g=S.view==='home'?current():G()||current(); if (g&&running(g)){ say('Die Auflösung läuft schon. Neue Spieler gehen in der nächsten Partie.'); return false; } const neu=!g; g=g||newGame(); seatAll(g,all); enter(g); if (!g.players.some(p=>p.tiles.length)) S.tab='cards'; if (neu&&S.lan?.table) S.invite=!Lobby.near; return true; }
   let g=G()||current(); if (S.view==='home') g=current(); const same=g&&twin(g,name); if (same){ say(`${same.name} sitzt schon am Tisch. Bist du das? Dann tippe auf den Namen. Sonst nimm bitte einen anderen.`); return false; }
   if (g&&running(g)){ enter(g); say('Die Auflösung läuft schon, du schaust zu.'); return true; }
-  if (g?.players.length>=4){ say('Es sind schon vier Spieler am Tisch.'); return false; } const d=!g&&S.ask!=='other'&&lastDone('any'), old=d&&twin(d,name); if (old){ g=again(d); iAm(g,twin(g,name)); } else { g=g||newGame(); iAm(g,addPlayer(g,name)); } enter(g); if (S.tab==='lands'&&!g.players.some(p=>p.tiles.length)&&g.players.length===1) S.tab='cards'; if (S.lan?.table&&g.players.length===1) S.invite=true; return true; }      // übers Internet zuerst den Code zeigen, sonst fängt jeder für sich an
+  if (g?.players.length>=4){ say('Es sind schon vier Spieler am Tisch.'); return false; } const d=!g&&S.ask!=='other'&&lastDone('any'), old=d&&twin(d,name); if (old){ g=again(d); iAm(g,twin(g,name)); } else { g=g||newGame(); iAm(g,addPlayer(g,name)); } enter(g); if (S.tab==='lands'&&!g.players.some(p=>p.tiles.length)&&g.players.length===1) S.tab='cards'; if (S.lan?.table&&g.players.length===1) S.invite=!Lobby.near; return true; }      // übers Internet zuerst den Code zeigen, sonst fängt jeder für sich an. Sehen die anderen die Partie schon im WLAN, geht es gleich zu den Karten
+// Kartenauswahl: Die Erklärung wandert zum angetippten Tier. Die Ansicht wird neu gezeichnet, darum gleiten die Reihen von ihrem alten Platz an den neuen (erst nach dem Zeichnen, siehe Klick).
+function unfold(a){
+  const was=S.card, rows=()=>[...document.querySelectorAll('.zeile,.abc')], y=rows().map(e=>e.getBoundingClientRect().top), old=was&&$('#tier-'+was)?.closest('.zeile'), panel=old?.querySelector('.mehr')?.cloneNode(true); S.card=a;
+  if (was===a||!y.length||matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  queueMicrotask(()=>{ const ease={duration:240,easing:'cubic-bezier(.23,1,.32,1)'}; rows().forEach((e,i)=>{ const d=y[i]-e.getBoundingClientRect().top; if (Math.abs(d)>1) e.animate([{transform:`translateY(${d}px)`},{transform:'none'}],ease); });
+    const open=a&&$('#tier-'+a)?.closest('.zeile'), shut=was&&$('#tier-'+was)?.closest('.zeile'); const more=open&&open.querySelector('.mehr'); if (more){ const h=more.offsetHeight+6; open.animate([{clipPath:`inset(0 0 ${h}px 0 round 16px)`},{clipPath:'inset(0 0 0 0 round 16px)'}],ease); }
+    if (shut&&panel){ const e=document.createElement('div'); e.className='geist'; e.append(panel); e.inert=true; shut.append(e); e.animate([{clipPath:'inset(0 0 0 0 round 16px)'},{clipPath:'inset(0 0 100% 0 round 16px)'}],ease).finished.catch(()=>{}).then(()=>e.remove()); } }); }
 const PATIENCE=2e4;                                         // so lange warten, bis man für ein stummes Handy einspringen darf
 const early = () => Date.now()-S.doneAt<600;
 const calm = () => Date.now()-S.askAt<600;                // zweimal schnell an dieselbe Stelle getippt löscht nichts
@@ -82,9 +89,9 @@ const A = {
   link(v){ const url=v||joinUrl(), done=()=>say(v?'Link kopiert.':'Link kopiert. Schick ihn deinen Mitspielern.'); if (navigator.share) navigator.share({title:'Cascadia-Zähler',text:v?'Punkte zählen bei Cascadia, einfach per Foto:':'Setz dich an unseren Cascadia-Tisch:',url}).catch(()=>{}); else navigator.clipboard?.writeText(url).then(done,()=>say(url)); }, nohand(id){ L(id).hand=false; },
   iam(id){ if (calm()) return; const p=people.get(id), g=S.games.get(p.gid); iAm(g,p); retain('cascadia.name',p.name); enter(g); },
   demo(){ const g=makeGame({id:'demo',created:Date.now(),demo:true,done:true,cards:Object.fromEntries(ANIMALS.map(a=>[a,'A']))}); S.games.set('demo',g); people.set('demo1',makePerson('demo','Veronika',{id:'demo1',cones:2,tiles:copy(EXAMPLE),ready:true})); Object.assign(S,{view:'game',gid:'demo',tab:'result',focus:{i:0,k:'elk'},only:null,mode:'draw',pid:null}); },
-  ask(id){ S.ask=id; S.askAt=Date.now(); }, unask(){ S.ask=null; }, kill(id){ if (calm()) return; const g=S.games.get(id); S.ask=null; for (const p of g.players) removePlayer(p); S.games.delete(id); killed.add(id); mark(g.guest?'guest':'games/'+id,g.guest?()=>0:null); if (S.local) mark('games/'+id,null); },
+  ask(id){ S.ask=id; S.askAt=Date.now(); if (id==='own') Lobby.ignore(true); }, unask(){ S.ask=null; }, kill(id){ if (calm()) return; const g=S.games.get(id); S.ask=null; for (const p of g.players) removePlayer(p); S.games.delete(id); killed.add(id); mark(g.guest?'guest':'games/'+id,g.guest?()=>0:null); if (S.local) mark('games/'+id,null); },
   tab(id){ go(id); if (id==='result') S.peek=S.peek||false; }, invite(){ S.invite=!S.invite; if (!S.invite&&S.view==='home'&&alone&&spot) history.back(); }, stay(){},
-  card(k){ if (calm()) return; const g=G(), a=k.slice(0,-1), v=k.slice(-1); g.cards[a]=v; g.own={...g.own,[a]:v}; save(g); }, allA(){ const g=G(); for (const a of ANIMALS) g.cards[a]='A'; g.own={...g.cards}; save(g); }, dice(){ const g=G(); for (const a of ANIMALS) g.cards[a]='ABCD'[Math.floor(Math.random()*4)]; g.own={...g.cards}; save(g); },
+  card(k){ if (calm()) return; const g=G(), a=k.slice(0,-1), v=k.slice(-1); g.cards[a]=v; g.own={...g.own,[a]:v}; save(g); unfold(a); }, allA(){ const g=G(); S.card=null; for (const a of ANIMALS) g.cards[a]='A'; g.own={...g.cards}; save(g); }, dice(){ const g=G(); S.card=null; for (const a of ANIMALS) g.cards[a]='ABCD'[Math.floor(Math.random()*4)]; g.own={...g.cards}; save(g); },
   person(id){ go('person'); S.pid=id; S.mode='draw'; if (running(G())) L(id).skip=true; }, unplayer(id){ if (calm()) return; removePlayer(people.get(id)); go('lands'); },
   cone(v){ if (early()) return; const [d,id]=v.split(':'), p=id?people.get(id):P(); if (!p) return; p.cones=Math.min(31,Math.max(0,p.cones+Number(d))); p.counted=true; if (S.ask==='cones') S.ask=null; saveP(p); }, nocones(){ if (calm()) return; if (S.tab==='gate'){ me(G()).counted=true; S.ask=null; return A.begin(); } P().counted=true; A.ready(); },
   hand(id){ go('person'); S.pid=id; const l=L(id); l.hand=true; l.align=false; l.error=''; }, stop(id){ const l=L(id); l.run?.ctl.abort(); l.run=null; catchUp(id,l); },
@@ -101,21 +108,25 @@ const A = {
   undo(){ const p=P(), l=L(p.id); if (l.undo.length){ p.tiles=l.undo.pop(); if (!p.tiles.some(t=>key(t.q,t.r)===S.sel)) S.sel=null; saveP(p); } },
   ready(){ if (early()) return; const p=P(), g=G(); if (!p.cones&&!p.counted) return A.ask('cones'); L(p.id).error=''; p.ready=true; saveP(p); learnFrom(p); setTimeout(offer,1600); go(g.done||running(g)?'result':checking(g)?'gate':'lands'); S.focus=null; },
   show(){ const g=G(); if (running(g)||g.done||g.demo||g.guest||S.readonly) return A.begin(); if (!(checking(g)&&g.players.some(p=>p.go===pass(g)))){ g.reveal=null; g.gate=S.gateMine=Date.now(); save(g); } go('gate'); S.gate=g.gate; },      // jedes Mal neu: So geht die Prüfseite auch beim zweiten Anlauf wieder überall auf. Hat dort schon jemand zugesagt, bleibt sie, sonst wäre die Zusage hinfällig
-  suit(a){ go('cards'); S.askAt=Date.now(); setTimeout(()=>$('#c-'+a+'A')?.closest('.suit').scrollIntoView({block:'center'})); },
+  suit(a){ if (S.tab==='cards') return unfold(S.card===a?null:a); go('cards'); S.card=a; S.askAt=Date.now(); setTimeout(()=>$('#tier-'+a)?.closest('.zeile').scrollIntoView({block:'center'})); },
   fix(id){ go('person'); S.pid=id; S.mode='draw'; L(id).skip=false; },
   begin(){ const g=G(), my=me(g); if (S.tab!=='gate'||running(g)) return begin(g); if (calm()) return;
     if (my){ if (!my.cones&&!my.counted){ setTimeout(()=>$('.note.ask')?.scrollIntoView({block:'center',behavior:glide()})); return A.ask('cones'); } my.phone=true; my.go=pass(g); saveP(my); S.waitAt=Date.now(); setTimeout(draw,PATIENCE+100); } if (!pending(g).length&&(my||!agreed(g))) begin(g); },
   unready(){ const p=me(G()); p.go=null; saveP(p); }, vouch(id){ const g=G(); if (calm()||!people.has(id)) return; vouched.add(id+pass(g)); if (agreed(g)) begin(g); },      // springt für ein Handy ein, das leer oder verschwunden ist
+  pick(id){ S.pick=id; }, leave(){ if (Lobby.tooSoon()) return; Lobby.leave(); }, admit(){ if (Lobby.tooSoon()) return; Lobby.answer(true); }, refuse(){ if (Lobby.tooSoon()) return; Lobby.answer(false); }, single(){ S.single=true; }, rival(id){ if (Lobby.tooSoon()) return; Lobby.knock(id,me(current()).name); }, mine(){ if (Lobby.tooSoon()) return; Lobby.ignore(); },      // Die Anfrage schiebt sich über die Seite: Wer gerade dort tippen wollte, antwortet nicht aus Versehen
   peek(){ S.peek=true; }, gift(v){ decideGift(v==='ja'); },
   focus(v){ const [i,k]=v.split(':'); S.focus={i:+i,k}; S.only=null; if (innerWidth<900&&k!=='all') setTimeout(()=>$('#proof')?.scrollIntoView({block:'start',behavior:glide()})); }, only(v){ S.only=S.only===+v?null:+v; }
 };
 const app=$('#app');
-app.addEventListener('click',e=>{ const b=e.target.closest('[data-act]'); if (!b||b.disabled||!A[b.dataset.act]) return; $('#say').textContent=''; A[b.dataset.act](b.dataset.v); draw(); trail();
+app.addEventListener('click',e=>{ const b=e.target.closest('[data-act]'); if (!b||b.disabled||!A[b.dataset.act]||Lobby.justGone(e)&&!b.closest('.klopf')) return;      // Die Anfrage ist gerade verschwunden: Der zweite Tipp eines Doppeltipps trifft nicht den Knopf, der darunter lag
+  $('#say').textContent=''; A[b.dataset.act](b.dataset.v); draw(); trail();
   if (b.dataset.act==='ask'&&S.ask==='rename') $('#rename')?.select();
   if (['sel','add'].includes(b.dataset.act)&&S.sel){ const t=$('.board .sel')?.getBoundingClientRect(); if (t) scrollBy({top:innerWidth>900?t.top+t.height/2-innerHeight/2:t.top-72,behavior:glide()}); } });      // am Handy liegt das Fenster unten: Plättchen nach oben holen
 app.addEventListener('keydown',e=>{ const b=e.target.closest?.('g[data-act]'); if (b&&(e.key==='Enter'||e.key===' ')){ e.preventDefault(); b.dispatchEvent(new MouseEvent('click',{bubbles:true})); } });
 app.addEventListener('submit',e=>{ e.preventDefault(); const f=e.target.dataset.form, i=e.target.querySelector('input'), v=i.value.trim(); if (!v){ i.focus(); return say('Tippe zuerst einen Namen ein.'); }
   const g=S.view==='home'?current():G(); let ok=true;
+  if (S.view==='home'&&(f==='knock'||f==='join')&&Date.now()-S.swapAt<600) return;      // in diesem Augenblick ist hier eine andere Partie erschienen oder verschwunden
+  if (f==='knock'){ Lobby.knock(Lobby.door,v.slice(0,24)); $('#warte')?.focus({preventScroll:true}); return trail(); }
   if (f==='join'){ ok=joinAs(v); if (ok&&several(v).length<2) retain('cascadia.name',v.slice(0,24)); }
   else if (f==='rename'){ const p=me(g); if (twin(g,v,p)){ ok=false; say('Diesen Namen gibt es am Tisch schon.'); } else { p.name=v.slice(0,24); retain('cascadia.name',p.name); saveP(p); S.ask=null; } }
   else if (running(g)) say('Die Auflösung läuft schon. Neue Spieler gehen in der nächsten Partie.'); else if (!seatAll(g,several(v))){ ok=false; say('Dieser Name sitzt schon am Tisch.'); }
@@ -135,5 +146,5 @@ function trail(){ if (!alone) return; for (let d=(history.state?.casc||0)+1;d<=d
 addEventListener('popstate',e=>{ if (location.hash!==hash){ hash=location.hash; return; } if (!alone) return; const to=e.state?.casc||0, back=to<spot; spot=to; if (depth()<=to){ if (back&&to) history.back(); return; } up();      // Fenster schon per Knopf geschlossen: Dessen Eintrag überspringen, sonst täte die erste Geste nichts
   draw(); trail(); });
 stamp?.snapshot?.(()=>({view:S.view,gid:S.gid,tab:S.tab,pid:S.pid,focus:S.focus,step:S.step,data:pack(g=>g.id===S.gid)}));
-const start=d=>{ if (d?.data) unpack(d.data); if (d?.view&&S.games.has(d.gid)) Object.assign(S,{view:d.view,gid:d.gid,tab:d.tab,pid:d.pid,focus:d.focus,step:d.step||0}); draw(); boot(); };
+const start=d=>{ if (d?.data) unpack(d.data); if (d?.view&&S.games.has(d.gid)) Object.assign(S,{view:d.view,gid:d.gid,tab:d.tab,pid:d.pid,focus:d.focus,step:d.step||0}); draw(); boot(); Lobby.start(); };
 if (stamp?.ready) stamp.ready(start); else start(stamp?.data);

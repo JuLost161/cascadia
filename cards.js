@@ -6,6 +6,8 @@ const RULES = {
  salmon:{A:['Ketten bis Länge 7.',stufen(2,5,8,12,16,20,25)],B:['Ketten bis Länge 5.',stufen(2,4,9,11,17)],C:['Ketten ab Länge 3.',[['3',10],['4',12],['5+',15]]],D:['Ketten ab Länge 3: 1 Punkt je Lachs und je Tier daneben.',[]]},
  hawk:{A:['Bussarde ohne Bussard direkt daneben.',stufen(2,5,8,11,14,18,22,26)],B:['Bussarde ohne Bussard daneben, die einen anderen sehen.',[['2',5],['3',9],['4',12],['5',16],['6',20],['7',24],['8+',28]]],C:['3 Punkte je Sichtlinie zwischen zwei Bussarden.',[['Linie',3]]],D:['Bussard-Paare mit Sichtlinie, nach Zahl der Tierarten dazwischen.',[['1',4],['2',7],['3+',9]]]},
  fox:{A:['Je Fuchs: verschiedene Tierarten daneben, auch Füchse.',[['1',1],['2',2],['3',3],['4',4],['5',5]]],B:['Je Fuchs: Tierarten, die daneben doppelt vorkommen, keine Füchse.',[['1',3],['2',5],['3',7]]],C:['Je Fuchs: die häufigste Tierart daneben, keine Füchse.',[['1',1],['2',2],['3',3],['4',4],['5',5],['6',6]]],D:['Je Fuchs-Paar: Tierarten, die daneben doppelt vorkommen.',[['1',5],['2',7],['3',9],['4',11]]]}};
+// Was die kleinen Zahlen unter den Punkten zählen
+const WAS = {bear:{A:'Paare',B:'Bären',C:'Bären',D:'Bären'},elk:{A:'Hirsche',B:'Hirsche',C:'Hirsche',D:'Hirsche'},salmon:{A:'Lachse',B:'Lachse',C:'Lachse',D:''},hawk:{A:'Bussarde',B:'Bussarde',C:'je',D:'Tierarten'},fox:{A:'Tierarten',B:'Tierarten',C:'Tiere',D:'Tierarten'}};
 const NOTE = {hawk:'Direkt benachbarte Bussarde haben keine Sichtlinie.',salmon:'Berührt ein Lachs mehr als zwei andere, zählt die Gruppe nicht.',elk:'Größere Gruppen werden so aufgeteilt, dass sie am meisten bringen.'};
 
 // Musterbilder: Felder als "q,r" mit Tier; x = das Tier der Karte, b/e/s/h/f = andere Tiere, . = freies Feld; lines = Sichtlinien

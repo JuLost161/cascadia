@@ -12,7 +12,7 @@ const retain = (k,v) => { try { localStorage.setItem(k,JSON.stringify(v)); retur
 const say = t => { const e=$('#say'); e.textContent=t; clearTimeout(say.t); say.t=setTimeout(()=>e.textContent='',Math.max(4800,t.length*75)); };
 
 const S = {view:'home',gid:null,tab:'cards',pid:null,games:new Map(),loaded:false,local:false,lan:null,online:true,readonly:false,
-  mode:'draw',sel:null,focus:null,only:null,ask:null,askAt:0,invite:false,step:0,auto:false,away:false,fresh:null,gate:null,gateMine:null};
+  mode:'draw',sel:null,card:null,focus:null,only:null,ask:null,askAt:0,invite:false,pick:null,single:false,boxAt:0,swapAt:0,step:0,auto:false,away:false,fresh:null,gate:null,gateMine:null};
 const people = new Map();                 // Spieler-id -> Spieler, über alle Partien
 const live = new Map();                   // je Spieler, nur auf diesem Gerät: Foto, Raster, Fortschritt, Rückgängig
 const L = id => { if (!live.has(id)) live.set(id,{undo:[]}); return live.get(id); };
@@ -108,7 +108,7 @@ async function boot(){
   db.collection('learn').onSnapshot(snap=>{ learned.clear(); for (const d of snap.docs) if (Array.isArray(d.data()?.samples)) learned.set(d.id||d.data().id,d.data()); model.cache=null; },()=>{});
 }
 function arrive(){                                        // beim ersten Laden dort weitermachen, wo dieses Handy hingehört
-  openCode(); if (S.view!=='home') return; const g=current(), p=g&&me(g);
+  openCode(); if (S.view!=='home'||Lobby.arrived()) return; const g=current(), p=g&&me(g);
   if (p||g&&running(g)&&recall('cascadia.last','')===g.id) return enter(g); if (g) return;
   const d=lastDone(true); if (d) enter(d);                // nach dem Finale neu geladen: zurück zum Ergebnis
 }
@@ -144,7 +144,7 @@ function addPlayer(g,name){ const p=makePerson(g.id,name.trim().slice(0,24)); pe
 function removePlayer(p){ dropPhoto(p); forget(p.id); people.delete(p.id); live.delete(p.id); const g=S.games.get(p.gid); if (g&&!g.demo) mark(g.guest?'guest':'boards/'+p.id,null); if (g?.guest) mark('guest',()=>0); }
 async function dropPhoto(p){ if (!p.photo) return; const as=await caps.assets; as?.delete(p.photo.asset)?.catch?.(()=>{}); }
 function enter(g){ const p=me(g); if (!g.guest&&!g.demo&&/^#r-/.test(location.hash)) try { sessionStorage.setItem('cascadia.gesehen',location.hash); } catch {}       // kam über ein verschicktes Ergebnis und spielt jetzt selbst: Neuladen führt nicht zurück in die fremde Auflösung
-  Object.assign(S,{view:'game',gid:g.id,focus:null,only:null,sel:null,ask:null,invite:false,mode:'draw',away:false,peek:false,gate:null,pid:p?.id||null,
+  Object.assign(S,{view:'game',gid:g.id,focus:null,only:null,sel:null,card:null,ask:null,invite:false,mode:'draw',away:false,peek:false,gate:null,pid:p?.id||null,
   tab:running(g)?'show':g.done||g.reveal!=null?'result':p||g.players.some(x=>x.tiles.length)?'lands':'cards'}); if (S.tab==='show') S.step=g.reveal; if (!g.demo) retain('cascadia.last',g.id); }
 const names = g => g.players.map((p,i)=>p.name.trim()||'Spieler '+(i+1));
 const nameOf = p => names(S.games.get(p.gid))[S.games.get(p.gid).players.indexOf(p)];
