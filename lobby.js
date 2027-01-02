@@ -32,14 +32,14 @@ const Lobby = (() => {
   /* ---------- Welche Partie ist offen? ---------- */
   const fresh=g=>Date.now()-Math.max(g.created,g.updated||0,...g.players.map(p=>p.updated||0))<OLD, free=g=>MANY-g.players.filter(p=>p.phone).length;      // Platz ist, solange noch ein Handy dazukommen kann: Auch wer schon als Name am Tisch steht, will mit dem eigenen Handy dazu
   const open=g=>!g.done&&g.reveal==null&&fresh(g)&&free(g)>0&&!quiet.has(g.id)&&g===current();
-  const hosting=()=>{ const g=table()&&S.loaded&&!S.readonly?current():null; return g&&(me(g)||S.view==='game'&&S.gid===g.id)&&open(g)?g:null; };
+  const hosting=()=>{ const g=table()&&S.loaded&&!S.readonly?current():null; return g&&(me(g)||S.view==='game'&&S.gid===g.id||g.players.length>0&&dabei.has(g.id))&&open(g)?g:null; };      // dabei: Ein Handy zählt für alle und hat selbst keinen Platz. Auch auf seiner Startseite soll die Anfrage erscheinen
   const alone=g=>g.players.length===1&&me(g)===g.players[0]&&!g.players[0].tiles.length&&!live.get(g.players[0].id)?.run, loose=g=>!!g&&!!me(g)&&!running(g)&&(alone(g)||!fresh(g));      // loose: Aus dieser Partie darf man ohne Schaden wechseln, sie hat gerade erst begonnen oder ist liegen geblieben
   const room=()=>{ if (!table()||!S.loaded||S.view!=='home') return false; const g=current(); return !g||!running(g)&&(!g.players.length||!fresh(g)); };      // Startseite ohne eigene laufende Partie: Platz für die der anderen
   const doorFor=(code,gid)=>word(enc.encode('tuer '+code+' '+gid)), doorOf=async g=>{ const k=table().code+' '+g.id; if (!doors.has(k)) doors.set(k,await doorFor(table().code,g.id)); return doors.get(k); };
 
   /* ---------- Gast: offene Partien suchen und anklopfen ---------- */
   const older=(a,b)=>a.b-b.b||(a.id<b.id?-1:1), awake=o=>now()-o.t<18e4;
-  async function look(){ const mine=new Set(doors.values()), all=new Map(); let ok=false;
+  async function look(){ const g0=S.loaded?current():null; if (g0) await doorOf(g0); const mine=new Set(doors.values()), all=new Map(); let ok=false;
     for (const n of nets.list) try { for (const [id,o] of Object.entries(await ask('nah/'+n)||{})){ if (!TUER.test(id)||typeof o?.n!=='string'||mine.has(id)||now()-o.t>OLD||n!==nets.six&&nets.six&&o.s&&o.s!==nets.six) continue;      // gleiche IPv4, aber beide haben ein eigenes IPv6-Netz: andere Wohnung
           all.set(id,{id,names:o.n.split('\n').map(x=>x.trim().slice(0,24)).filter(Boolean).slice(0,MANY),t:o.t,b:+o.b||0}); } ok=true; } catch(e){ if (refused(e)) works=false; }
     if (!ok) return false; works=true; offers=[...all.values()].sort((a,b)=>awake(b)-awake(a)||b.names.length-a.names.length||older(a,b));

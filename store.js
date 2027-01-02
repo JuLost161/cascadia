@@ -129,7 +129,7 @@ const killed = new Set();                 // gelöschte Partien: ihre Kennung wi
 const taken = id => S.games.has(id)||killed.has(id);
 function newGame(){                                       // wer fast gleichzeitig beitritt, landet durch die gleiche Kennung in derselben Partie
   let id='t'+Math.floor(Date.now()/6e5).toString(36); if (!S.lan) id=uid(); else if (S.lan.table) id+=S.lan.table.code.slice(0,4); while (taken(id)) id+='b';
-  const last=[...S.games.values()].filter(g=>!g.demo&&(amTisch()?zeigbar(g):!g.guest)).sort((a,b)=>b.created-a.created)[0], g=makeGame({id,created:Math.max(Date.now(),(current()?.created||0)+1),cards:last?.cards||Object.fromEntries(ANIMALS.map(a=>[a,'A']))}); S.games.set(id,g); save(g); return g;
+  const last=[...S.games.values()].filter(g=>!g.demo&&(amTisch()?zeigbar(g):!g.guest)).sort((a,b)=>b.created-a.created)[0], g=makeGame({id,created:Math.max(Date.now(),(current()?.created||0)+1),cards:last?.cards||Object.fromEntries(ANIMALS.map(a=>[a,'A']))}); S.games.set(id,g); save(g); retain('cascadia.angelegt',[...recall('cascadia.angelegt',[]).slice(-19),id]); return g;      // angelegt: gastLeer in views.js
 }
 // Sitzt der Tisch schon an einer neueren Partie als dieser?
 const nextGame = g => { const c=current(); return c&&c!==g&&c.created>g.created&&!g.demo&&!g.guest&&Date.now()-g.created<72e6&&(!amTisch()||!!me(c)||c.created-g.updated<RUHE)?c:null; };      // viel später begonnen und ohne mich: eine andere Runde
@@ -143,7 +143,7 @@ function again(g){                                        // feste Kennungen: Ti
 function addPlayer(g,name){ const p=makePerson(g.id,name.trim().slice(0,24)); people.set(p.id,p); saveP(p); if (g.gate&&g.reveal==null){ g.gate=1; save(g); } return p; }      // wer dazukommt, beendet eine offene Prüfung (1 = längst abgelaufen): Danach geht sie für alle neu auf
 function removePlayer(p){ dropPhoto(p); forget(p.id); people.delete(p.id); live.delete(p.id); const g=S.games.get(p.gid); if (g?.kopie) return sichern([g]); if (g&&!g.demo) mark(g.guest?'guest':'boards/'+p.id,null); if (g?.guest) mark('guest',()=>0); }
 async function dropPhoto(p){ if (!p.photo) return; const as=await caps.assets; as?.delete(p.photo.asset)?.catch?.(()=>{}); }
-function enter(g,auto){ const p=me(g); if (!p&&!auto&&amTisch()&&!g.guest&&!g.demo&&!dabei.has(g.id)) merke(g.id); if (!g.guest&&!g.demo&&/^#r-/.test(location.hash)) try { sessionStorage.setItem('cascadia.gesehen',location.hash); } catch {}       // kam über ein verschicktes Ergebnis und spielt jetzt selbst: Neuladen führt nicht zurück in die fremde Auflösung
+function enter(g,auto){ const p=me(g); if (!p&&!auto&&!g.guest&&!g.demo&&!dabei.has(g.id)) merke(g.id); if (!g.guest&&!g.demo&&/^#r-/.test(location.hash)) try { sessionStorage.setItem('cascadia.gesehen',location.hash); } catch {}       // kam über ein verschicktes Ergebnis und spielt jetzt selbst: Neuladen führt nicht zurück in die fremde Auflösung
   Object.assign(S,{view:'game',gid:g.id,focus:null,only:null,sel:null,card:null,ask:null,invite:false,mode:'draw',away:false,peek:false,gate:null,pid:p?.id||null,
   tab:running(g)?'show':g.done||g.reveal!=null?'result':p||g.players.some(x=>x.tiles.length)?'lands':'cards'}); if (S.tab==='show') S.step=g.reveal; if (!g.demo) retain('cascadia.last',g.id); }
 const names = g => g.players.map((p,i)=>p.name.trim()||'Spieler '+(i+1));
