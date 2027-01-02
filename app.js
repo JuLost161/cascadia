@@ -11,7 +11,7 @@ function draw(){
   if (S.view==='game'&&S.loaded&&!S.readonly&&!g.demo&&!g.guest&&!g.done){ const my=me(g); if (my&&!my.phone){ my.phone=true; saveP(my); } }      // auch wer vor einer neuen Fassung beigetreten ist oder über die letzte Partie hierher kam
   kickoff(g);
   if (S.view==='game'&&!played(g)) warmUp();
-  if (S.lan?.table&&S.loaded){ const now=current()||lastDone('any'); if (now) S.lan.table.note(names(now)); }
+  if (S.lan?.table&&S.loaded&&!S.klaeren){ const now=current()||lastDone('any'); if (now) S.lan.table.note(names(now),zeigbar(now)||!recall('cascadia.tische',{})[S.lan.table.code]); festhalten(); }
   $('#net').hidden=S.online||S.view!=='game'||S.tab!=='show'||!!g.guest;
   if (S.view==='game'&&S.tab==='show') return showStage(g);
   if (align.grab) return;                                 // jemand zieht gerade am Raster: danach neu zeichnen
@@ -78,19 +78,19 @@ const early = () => Date.now()-S.doneAt<600;
 const calm = () => Date.now()-S.askAt<600;                // zweimal schnell an dieselbe Stelle getippt löscht nichts
 function pickFile(id,pid){ const f=$('#'+id); f.dataset.photo=pid||''; f.value=''; f.click(); }
 const A = {
-  tour(){ Tour.open(true); }, home(){ if (S.sel) closeEdit(); backOut(); S.view='home'; S.ask=null; S.invite=false; }, open(id){ enter(S.games.get(id)); }, watch(){ const g=current()||newGame(); enter(g); if (!g.players.some(p=>p.tiles.length)) S.tab='cards'; },
+  tour(){ Tour.open(true); }, home(){ if (S.sel) closeEdit(); backOut(); S.view='home'; S.ask=null; S.invite=false; zurueck(true); }, open(id){ const g=S.games.get(id); if (g.kopie&&!g.done&&g.tisch&&g.tisch!==S.lan.table.code&&S.online) { try { sessionStorage.setItem('cascadia.oeffnen',g.id); return S.lan.table.go(g.tisch,true); } catch {} } enter(g); }, watch(){ const g=current()||newGame(); enter(g); if (!g.players.some(p=>p.tiles.length)) S.tab='cards'; },
   fresh(){ if (current()?.players.length){ if (S.ask!=='fresh') return A.ask('fresh'); if (calm()) return; } S.ask=null; const g=newGame(); enter(g); S.view='home'; },
-  again(id){ const n0=S.games.size, n=again(S.games.get(id)||G()); enter(n); if (S.games.size>n0) S.tab='cards'; S.peek=false; },
+  again(id){ const von=S.games.get(id)||G(); if (vorbei(von)) return A.home(); const n0=S.games.size, n=again(S.games.get(id)||G()); enter(n); if (S.games.size>n0) S.tab='cards'; S.peek=false; },
   notme(){ const g=current(), p=me(g); if (p) release(p); mine[g.id]=''; retain('cascadia.me',mine); retain('cascadia.name',''); S.ask=null; S.askAt=Date.now(); }, cam(id){ pickFile('cam',id); }, pic(id){ pickFile('pic',id); }, codefoto(){ pickFile('codefoto'); }, table(c){ S.lan.table.go(c); }, newtable(){ S.lan.table.make(); },
   send(){ const g=G(), url=resultUrl(g), r=calc(g), n=names(g), w=r.winners.map(i=>n[i]), top=r.players[r.winners[0]].total, text=n.length===1?`${top} Punkte bei Cascadia. Hier ist die Auflösung:`:`${list(w)} ${w.length>1?'gewinnen':'gewinnt'} mit ${top} Punkten bei Cascadia. Hier ist die Auflösung:`;
     if (navigator.share) navigator.share({title:'Cascadia-Ergebnis',text,url}).catch(()=>{}); else copyText(url).then(()=>say('Link kopiert. Wer ihn öffnet, kann nur zuschauen.'),()=>say('Der Link ließ sich nicht kopieren.')); },
   report(){ if (trays.fehler) give(trays.fehler,'Die Datei','Hier lässt sich die Datei nicht weitergeben. Auf der Website geht es.'); },
   image(){ give(poster(G()),'Das Bild','Halte das Bild gedrückt, um es zu sichern oder zu teilen.'); },
-  link(v){ const url=v||joinUrl(), done=()=>say(v?'Link kopiert.':'Link kopiert. Schick ihn deinen Mitspielern.'); if (navigator.share) navigator.share({title:'Cascadia-Zähler',text:v?'Punkte zählen bei Cascadia, einfach per Foto:':'Setz dich an unseren Cascadia-Tisch:',url}).catch(()=>{}); else navigator.clipboard?.writeText(url).then(done,()=>say(url)); }, nohand(id){ L(id).hand=false; },
+  link(v){ const url=v||joinUrl(), tisch=v&&v===S.lan?.table?.link, done=()=>say(v?'Link kopiert.':'Link kopiert. Schick ihn deinen Mitspielern.'); if (navigator.share) navigator.share({title:'Cascadia-Zähler',text:tisch?'Unsere Partie Cascadia:':v?'Punkte zählen bei Cascadia, einfach per Foto:':'Setz dich an unseren Cascadia-Tisch:',url}).catch(()=>{}); else navigator.clipboard?.writeText(url).then(done,()=>say(url)); }, nohand(id){ L(id).hand=false; },
   iam(id){ if (calm()) return; const p=people.get(id), g=S.games.get(p.gid); iAm(g,p); retain('cascadia.name',p.name); enter(g); },
   demo(){ const g=makeGame({id:'demo',created:Date.now(),demo:true,done:true,cards:Object.fromEntries(ANIMALS.map(a=>[a,'A']))}); S.games.set('demo',g); people.set('demo1',makePerson('demo','Veronika',{id:'demo1',cones:2,tiles:copy(EXAMPLE),ready:true})); Object.assign(S,{view:'game',gid:'demo',tab:'result',focus:{i:0,k:'elk'},only:null,mode:'draw',pid:null}); },
-  ask(id){ S.ask=id; S.askAt=Date.now(); if (id==='own') Lobby.ignore(true); }, unask(){ S.ask=null; }, kill(id){ if (calm()) return; const g=S.games.get(id); S.ask=null; for (const p of g.players) removePlayer(p); S.games.delete(id); killed.add(id); mark(g.guest?'guest':'games/'+id,g.guest?()=>0:null); if (S.local) mark('games/'+id,null); },
-  tab(id){ go(id); if (id==='result') S.peek=S.peek||false; }, invite(){ S.invite=!S.invite; if (!S.invite&&S.view==='home'&&alone&&spot) history.back(); }, stay(){},
+  ask(id){ S.ask=id; S.askAt=Date.now(); if (id==='own') Lobby.ignore(true); }, unask(){ S.ask=null; }, kill(id){ if (calm()) return; const g=S.games.get(id); S.ask=null; for (const p of g.players) removePlayer(p); S.games.delete(id); killed.add(id); vergessen(id); if (!g.kopie) mark(g.guest?'guest':'games/'+id,g.guest?()=>0:null); if (S.local) mark('games/'+id,null); },
+  tab(id){ go(id); if (id==='result') S.peek=S.peek||false; }, invite(){ if (!S.invite&&S.view==='game'&&vorbei(G())) return A.home(); S.invite=!S.invite; if (!S.invite&&S.view==='home'&&alone&&spot) history.back(); }, stay(){},
   card(k){ if (calm()) return; const g=G(), a=k.slice(0,-1), v=k.slice(-1); g.cards[a]=v; g.own={...g.own,[a]:v}; save(g); unfold(a); },
   person(id){ go('person'); S.pid=id; S.mode='draw'; if (running(G())) L(id).skip=true; }, unplayer(id){ if (calm()) return; removePlayer(people.get(id)); go('lands'); },
   cone(v){ if (early()) return; const [d,id]=v.split(':'), p=id?people.get(id):P(); if (!p) return; p.cones=Math.min(31,Math.max(0,p.cones+Number(d))); p.counted=true; if (S.ask==='cones') S.ask=null; saveP(p); }, nocones(){ if (calm()) return; if (S.tab==='gate'){ me(G()).counted=true; S.ask=null; return A.begin(); } P().counted=true; A.ready(); },

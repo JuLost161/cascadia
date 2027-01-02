@@ -10,17 +10,28 @@ const fresh=()=>[...crypto.getRandomValues(new Uint8Array(20))].map(b=>ABC[b&31]
 
 /* ---------- Tisch: steht in der Adresse, damit Lesezeichen und Startbildschirm ihn behalten ---------- */
 // Welcher Tisch gilt? Ein Verlaufseintrag dieser Seite (history.state) bleibt am Tisch dieses Tabs, auch wenn er noch den alten Code trägt. Das Symbol auf dem Startbildschirm
-// trägt immer den Code vom Hinzufügen, dort gilt der zuletzt benutzte Tisch. Sonst gewinnt der Code in der Adresse. Ein leerer Tisch verdrängt nie einen gemerkten, an dem schon jemand saß.
+// trägt immer den Code vom Hinzufügen, dort gilt der zuletzt benutzte Tisch. Sonst gewinnt eine Einladung: ein Code mit „&komm“ (QR-Code, verschickter Link) oder einer, den dieses Gerät noch nie gesehen hat.
+// Ein alter, schon bekannter Code in der Adresse (Lesezeichen, Vorschlag des Browsers) führt dagegen zum zuletzt benutzten Tisch. Ein leerer Tisch verdrängt nie einen gemerkten, an dem schon jemand saß.
+// Jede Runde hat ihren eigenen Tisch: Nach zwei Stunden ohne eigene Partie nimmt eigene.js einen neuen, sonst stünden hier die Partien aller, die je einen Code gescannt haben.
 const tab=c=>{ try { if (c) sessionStorage.setItem('cascadia.tisch',c); return sessionStorage.getItem('cascadia.tisch'); } catch { return null; } }, seen=recall('cascadia.tisch','');
 const icon=(navigator.standalone||matchMedia('(display-mode:standalone)').matches)&&performance.getEntriesByType('navigation')[0]?.type==='navigate';
-const code=[history.state&&tab(),icon&&seen,read(location.hash),seen,conf.dataset.tisch].find(c=>CODE.test(c||''))||fresh(), link=c=>location.origin+location.pathname+'#t-'+c;
+const ART=h=>/#t-[^&#\s]+&(komm|tisch)\b/.exec(h)?.[1], here=read(location.hash), art=ART(location.hash), erst=!recall('cascadia.orte',null), orte=()=>recall('cascadia.orte',null)||[seen,...Object.keys(recall('cascadia.tische',{}))], neu=!!here&&!orte().includes(here), gast=!history.state&&(neu||!!art);      // „&tisch“: der Link zum Tisch auf der Ergebnisseite, zeigt auch die früheren Partien dort
+let fort=false;      // schon auf dem Weg zu einem anderen Tisch
+const old=[history.state&&tab(),icon&&seen,gast&&here,seen,here,conf.dataset.tisch].find(c=>CODE.test(c||'')), code=old||fresh(), come=gast&&code===here, alle=come&&art!=='komm', anders=here&&!history.state&&!icon&&here!==code?here:null, hier=(c=code)=>{ const x=recall('cascadia.hier',{})[c]; return {at:+x?.at||0,w:x?.w||0,g:x?.g||null}; }, 
+  setz=(x,c=code)=>{ if (fort&&c===code) return; const all=recall('cascadia.hier',{}); all[c]={...hier(c),...x}; retain('cascadia.hier',Object.fromEntries(Object.entries(all).sort((a,b)=>(b[0]===c)-(a[0]===c)||b[1].at-a[1].at).slice(0,8))); }, da=(c=code)=>setz({at:Date.now(),w:1},c), link=c=>location.origin+location.pathname+'#t-'+c;
 const mark=(c,state)=>{ try { history.replaceState(state,'','#t-'+c); return true; } catch { return false; } };
-tab(code); if (!recall('cascadia.tische',{})[seen]) retain('cascadia.tisch',code); if (!/^#[ebr]-/.test(location.hash)) mark(code,{...history.state,tisch:code}); document.querySelector('#codefoto')?.setAttribute('capture','environment');
-const go=c=>{ retain('cascadia.tisch',c); tab(c); if (!mark(c,{tisch:c})) location.replace(link(c)); location.reload(); };
+tab(code); retain('cascadia.orte',[...orte().filter(c=>c!==code&&CODE.test(c)),code].slice(-60)); if (come||!old) da();
+// Partien von früheren Tischen holt eigene.js nach: beim Scannen die vom letzten, beim Umstieg auf diese Fassung die von allen bekannten
+{ const weg=[...(come||erst?[seen]:[]),...(erst?Object.keys(recall('cascadia.tische',{})):[])].filter(c=>CODE.test(c)&&c!==code), h=recall('cascadia.holen',[]); for (const c of weg) if (!h.some(x=>x.c===c)) h.push({c}); if (weg.length) retain('cascadia.holen',h.slice(-12)); if (erst){ const u=[...new Set([seen,...Object.keys(recall('cascadia.tische',{}))])].filter(c=>CODE.test(c)); if (u.length) retain('cascadia.umstieg',u); } }
+if (art==='komm'&&come||!recall('cascadia.tische',{})[seen]) retain('cascadia.tisch',code); if (!/^#[ebr]-/.test(location.hash)) mark(code,{...history.state,tisch:code}); document.querySelector('#codefoto')?.setAttribute('capture','environment');
+const go=(c,still)=>{ table.vorher?.(); fort=c!==code; if (!still) da(c); retain('cascadia.tisch',c); tab(c); if (!mark(c,{tisch:c})) location.replace(link(c)); location.reload(); };
 addEventListener('popstate',()=>{ const c=read(location.hash); if (c&&c!==code&&history.state) mark(code,{...history.state,tisch:code}); });        // Zurück-Geste nach einem Tischwechsel
-addEventListener('hashchange',()=>{ const c=read(location.hash); if (c&&c!==code&&!history.state) go(c); });                                    // neuer Link im selben Tab
-const table={ code, from:read, go, make:()=>go(fresh()), others:()=>Object.entries(recall('cascadia.tische',{})).filter(([c,t])=>c!==code&&CODE.test(c)&&t?.names?.length).sort((a,b)=>b[1].at-a[1].at).slice(0,4).map(([c,t])=>({code:c,names:t.names.map(String)})),
-  note(names){ if (!names.length) return; const all=recall('cascadia.tische',{}); if (recall('cascadia.tisch','')!==code) retain('cascadia.tisch',code); if (all[code]?.names?.join()===names.join()) return; all[code]={names,at:Date.now()}; retain('cascadia.tische',Object.fromEntries(Object.entries(all).sort((a,b)=>b[1].at-a[1].at).slice(0,8))); } };
+addEventListener('hashchange',()=>{ const c=read(location.hash); if (!c||history.state) return; if (c!==code&&(ART(location.hash)||!orte().includes(c))) return go(c); if (c===code) da(); mark(code,{tisch:code}); });      // neuer Link im selben Tab
+const table={ code, from:read, go, da, alle, hier, setz, link:link(code)+'&tisch', anders,      // anders: der Code aus einem alten Link oder Lesezeichen, dem dieses Handy nicht gefolgt ist
+  async lies(c){ const r=await fetch(`${DB}/tische/${c}.json`,{cache:'no-store',signal:AbortSignal.timeout(8000)}); if (!r.ok) throw new Error('nicht erreichbar'); const d=await r.json()||{}, all=k=>Object.values(d[k]||{}).map(x=>{ try { return x?.j?JSON.parse(x.j):null; } catch { return null; } }).filter(x=>x&&typeof x==='object'&&x.id); return {games:all('games'),boards:all('boards')}; }, make:()=>go(fresh()),
+  weiter(){ const z=Object.entries(recall('cascadia.hier',{})).filter(([c])=>c!==code&&CODE.test(c)).sort((a,b)=>b[1].at-a[1].at)[0]; z&&z[1].at>hier().at?go(z[0],true):go(fresh()); },      // ein liegen gebliebener Tab folgt an den Tisch, an dem dieses Handy inzwischen sitzt, statt einen neuen aufzumachen. Dort entscheidet sich, ob er noch gilt
+   others:()=>Object.entries(recall('cascadia.tische',{})).filter(([c,t])=>c!==code&&CODE.test(c)&&t?.names?.length).sort((a,b)=>b[1].at-a[1].at).slice(0,4).map(([c,t])=>({code:c,names:t.names.map(String),at:+t.at||0})),
+  note(names,eigen=true,at=Date.now()){ if (!names.length) return; const all=recall('cascadia.tische',{}); if (recall('cascadia.tisch','')!==code) retain('cascadia.tisch',code); if (!eigen||all[code]?.names?.join()===names.join()) return; all[code]={names,at}; retain('cascadia.tische',Object.fromEntries(Object.entries(all).sort((a,b)=>b[1].at-a[1].at).slice(0,8))); } };
 
 function line(error){
   const raw=new Map(), at=p=>`${DB}/tische/${code}/${p}.json`; let skew=0, epoch=0;              // raw: Pfad → {j,v,b,at,t}, at: angekommen, t: getippt. skew: Uhr der Datenbank minus Uhr hier
@@ -61,7 +72,7 @@ function line(error){
   return {store:'cascadia.netz.'+code,silent:50000,first:60000,keep:2592e6,send,stream,assets:null,gift,modell:async p=>{ const r=await fetch(DB+'/modell/aktuell'+p+'.json',{cache:'no-store',signal:AbortSignal.timeout(2e4)}); if (!r.ok) throw error('refused','Kein Modell'); return r.json(); }};      // siehe modell.js
 }
 function start({connect,error}){
-  const lan=connect({lan:false,urls:[link(code)],name:'Internet'},line(error)), db=lan.db, KEY='cascadia.learn', ears=new Set(), theirs=new Map();
+  const lan=connect({lan:false,urls:[link(code)+'&komm'],name:'Internet'},line(error)), db=lan.db, KEY='cascadia.learn', ears=new Set(), theirs=new Map();
   // Mitlernen: Jede bestätigte Landschaft hinterlässt Farbwerte mit der richtigen Antwort (nur Zahlen, nie das Foto). Sie bleiben auf dem Gerät und gehen an den Tisch, damit
   // die Fotoerkennung auf allen Handys der Runde besser wird. Ablage: proben/<Code>/<Zeit>-<Spieler>, getrennt von den Partien, geladen werden nur die neuesten.
   const own=()=>recall(KEY,{}), at=k=>`${DB}/proben/${code}${k?'/'+k:''}.json`, ring=()=>{ for (const f of ears) f(shots()); };
